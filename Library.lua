@@ -174,8 +174,7 @@ function Library:CreateLabel(Properties, IsHud)
 end;
 
 Library.IsMobile = InputService.TouchEnabled and not InputService.MouseEnabled;
-Library.MobileScale = 1;
-Library.MobileWidth = 700;
+Library.MobileScale = 0.95;
 Library.Locked = false;
 Library.WindowScale = 1;
 Library.LongPressTime = 0.5;
@@ -3079,13 +3078,13 @@ function Library:CreateWindow(...)
     local HeightCut = 0;
 
     if Library.IsMobile then
-        -- Wider than on PC, limited to the screen. A window taller than the screen gets
-        -- shorter instead of smaller; the columns scroll.
+        -- The PC menu, 5% smaller. A window taller than the screen gets shorter instead of
+        -- smaller; the columns scroll.
         local Viewport = workspace.CurrentCamera.ViewportSize;
 
         Scale = Library.MobileScale;
 
-        local Width = math.min(math.max(Config.Size.X.Offset, Library.MobileWidth), math.floor((Viewport.X - 10) / Scale));
+        local Width = math.min(Config.Size.X.Offset, math.floor((Viewport.X - 10) / Scale));
         local Height = math.min(Config.Size.Y.Offset, math.floor((Viewport.Y - 60) / Scale));
         HeightCut = Config.Size.Y.Offset - Height;
         Config.Size = UDim2.fromOffset(Width, Height);
@@ -3760,30 +3759,47 @@ function Library:CreateWindow(...)
     end))
 
     if Library.IsMobile then
+        -- Built like the library's own watermark, so they follow the current theme.
         local function AddScreenButton(Text, Y)
-            local Button = Library:Create('TextButton', {
-                BackgroundColor3 = Library.MainColor;
-                BorderColor3 = Library.AccentColor;
+            local Outer = Library:Create('Frame', {
+                BorderColor3 = Color3.new(0, 0, 0);
                 Position = UDim2.fromOffset(10, Y);
-                Size = UDim2.fromOffset(90, 34);
-                Font = Library.Font;
-                Text = Text;
-                TextColor3 = Library.FontColor;
-                TextSize = 15;
-                AutoButtonColor = false;
+                Size = UDim2.fromOffset(90, 30);
                 ZIndex = 200;
                 Parent = ScreenGui;
             });
 
-            Library:AddToRegistry(Button, {
-                BackgroundColor3 = 'MainColor';
-                BorderColor3 = 'AccentColor';
-                TextColor3 = 'FontColor';
+            local Inner = Library:Create('Frame', {
+                BackgroundColor3 = Library.MainColor;
+                BorderColor3 = Library.AccentColor;
+                BorderMode = Enum.BorderMode.Inset;
+                Size = UDim2.new(1, 0, 1, 0);
+                ZIndex = 201;
+                Parent = Outer;
             });
 
-            Library:MakeDraggable(Button, 34);
+            Library:AddToRegistry(Inner, {
+                BackgroundColor3 = 'MainColor';
+                BorderColor3 = 'AccentColor';
+            });
 
-            return Button;
+            local Label = Library:CreateLabel({
+                Position = UDim2.new(0, 1, 0, 1);
+                Size = UDim2.new(1, -2, 1, -2);
+                Text = Text;
+                TextSize = 14;
+                ZIndex = 203;
+                Parent = Inner;
+            });
+
+            Library:OnHighlight(Outer, Outer,
+                { BorderColor3 = 'AccentColor' },
+                { BorderColor3 = 'Black' }
+            );
+
+            Library:MakeDraggable(Outer, 30);
+
+            return Outer, Label;
         end;
 
         local ToggleButton = AddScreenButton('Toggle UI', 60);
@@ -3792,10 +3808,10 @@ function Library:CreateWindow(...)
         end);
 
         -- Locked: the window and these buttons stay where they are.
-        local LockButton = AddScreenButton('Lock UI', 100);
+        local LockButton, LockLabel = AddScreenButton('Lock UI', 96);
         Library:OnPress(LockButton, function()
             Library.Locked = not Library.Locked;
-            LockButton.Text = Library.Locked and 'Unlock UI' or 'Lock UI';
+            LockLabel.Text = Library.Locked and 'Unlock UI' or 'Lock UI';
         end);
     end;
 

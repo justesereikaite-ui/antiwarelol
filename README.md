@@ -23,7 +23,7 @@ On a touch device without a mouse:
 
 - Tap to click, swipe to scroll, hold for half a second for the right-click action.
 - `Toggle UI` opens and closes the window. `Lock UI` stops the window and both buttons from being dragged.
-- The window is at full size and 700 wide (`Library.MobileWidth`), limited to the screen; if the screen is too low it gets shorter and the columns scroll. Set `Library.MobileScale` or `Library.MobileWidth` before `CreateWindow` to change this.
+- The window is the PC one drawn 5% smaller (`Library.MobileScale`, 0.95). If the screen is too low it gets shorter and the columns scroll. Set `Library.MobileScale` before `CreateWindow` to change this.
 - Tapping a keybind in `Toggle` mode triggers it. `Hold` keybinds need a keyboard.
 
 PC behaviour and window size are unchanged.
