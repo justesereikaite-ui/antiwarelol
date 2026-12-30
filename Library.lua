@@ -174,7 +174,7 @@ function Library:CreateLabel(Properties, IsHud)
 end;
 
 Library.IsMobile = InputService.TouchEnabled and not InputService.MouseEnabled;
-Library.MobileScale = 0.95;
+Library.MobileScale = 0.98;
 Library.Locked = false;
 Library.WindowScale = 1;
 Library.LongPressTime = 0.5;
@@ -3075,21 +3075,22 @@ function Library:CreateWindow(...)
     if typeof(Config.Size) ~= 'UDim2' then Config.Size = UDim2.fromOffset(550, 600) end
 
     local Scale = 1;
-    local HeightCut = 0;
 
     if Library.IsMobile then
-        -- The PC menu, 5% smaller. A window taller than the screen gets shorter instead of
-        -- smaller; the columns scroll.
+        -- The PC menu, 2% smaller, with the same layout.
         local Viewport = workspace.CurrentCamera.ViewportSize;
 
         Scale = Library.MobileScale;
 
-        local Width = math.min(Config.Size.X.Offset, math.floor((Viewport.X - 10) / Scale));
-        local Height = math.min(Config.Size.Y.Offset, math.floor((Viewport.Y - 60) / Scale));
-        HeightCut = Config.Size.Y.Offset - Height;
-        Config.Size = UDim2.fromOffset(Width, Height);
-
-        Config.Center = true;
+        -- Centred when it fits. A taller window is pinned by its top edge, so the title bar
+        -- and tabs stay on screen and only the bottom runs off.
+        if Config.Size.Y.Offset * Scale <= Viewport.Y - 60 then
+            Config.Center = true;
+        else
+            Config.Center = false;
+            Config.AnchorPoint = Vector2.new(0.5, 0);
+            Config.Position = UDim2.new(0.5, 0, 0, 2);
+        end;
     end;
 
     Library.WindowScale = Scale;
@@ -3263,7 +3264,7 @@ function Library:CreateWindow(...)
             BackgroundTransparency = 1;
             BorderSizePixel = 0;
             Position = UDim2.new(0, 8 - 1, 0, 8 - 1);
-            Size = UDim2.new(0.5, -12 + 2, 0, 507 + 2 - HeightCut);
+            Size = UDim2.new(0.5, -12 + 2, 0, 507 + 2);
             CanvasSize = UDim2.new(0, 0, 0, 0);
             BottomImage = '';
             TopImage = '';
@@ -3276,7 +3277,7 @@ function Library:CreateWindow(...)
             BackgroundTransparency = 1;
             BorderSizePixel = 0;
             Position = UDim2.new(0.5, 4 + 1, 0, 8 - 1);
-            Size = UDim2.new(0.5, -12 + 2, 0, 507 + 2 - HeightCut);
+            Size = UDim2.new(0.5, -12 + 2, 0, 507 + 2);
             CanvasSize = UDim2.new(0, 0, 0, 0);
             BottomImage = '';
             TopImage = '';
