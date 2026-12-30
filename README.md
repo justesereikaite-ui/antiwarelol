@@ -22,8 +22,8 @@ After merging into `main`, replace `chatclaude/nice-faraday-s6oq4y` with `main` 
 On a touch device without a mouse:
 
 - Tap to click, swipe to scroll, hold for half a second for the right-click action.
-- A `Menu` button (draggable) opens and closes the window.
-- The window is drawn at `Library.MobileScale` (0.85) and made shorter if it does not fit the screen. Set `Library.MobileScale` before `CreateWindow` to change it.
+- `Toggle UI` opens and closes the window. `Lock UI` stops the window and both buttons from being dragged.
+- The window is at full size and 700 wide (`Library.MobileWidth`), limited to the screen; if the screen is too low it gets shorter and the columns scroll. Set `Library.MobileScale` or `Library.MobileWidth` before `CreateWindow` to change this.
 - Tapping a keybind in `Toggle` mode triggers it. `Hold` keybinds need a keyboard.
 
 PC behaviour and window size are unchanged.

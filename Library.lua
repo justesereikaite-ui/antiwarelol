@@ -174,7 +174,9 @@ function Library:CreateLabel(Properties, IsHud)
 end;
 
 Library.IsMobile = InputService.TouchEnabled and not InputService.MouseEnabled;
-Library.MobileScale = 0.85;
+Library.MobileScale = 1;
+Library.MobileWidth = 700;
+Library.Locked = false;
 Library.WindowScale = 1;
 Library.LongPressTime = 0.5;
 Library.TapSlop = 12;
@@ -300,7 +302,7 @@ function Library:MakeDraggable(Instance, Cutoff)
     Instance.Active = true;
 
     Instance.InputBegan:Connect(function(Input)
-        if Library:IsPrimary(Input) then
+        if Library:IsPrimary(Input) and not Library.Locked then
             local StartX, StartY = Library:GetPointer(Input);
             local ObjPos = Vector2.new(
                 StartX - Instance.AbsolutePosition.X,
@@ -311,7 +313,7 @@ function Library:MakeDraggable(Instance, Cutoff)
                 return;
             end;
 
-            while Library:IsHeld(Input) do
+            while Library:IsHeld(Input) and not Library.Locked do
                 local X, Y = Library:GetPointer(Input);
                 Instance.Position = UDim2.new(
                     0,
@@ -3077,15 +3079,16 @@ function Library:CreateWindow(...)
     local HeightCut = 0;
 
     if Library.IsMobile then
-        -- A bit smaller than on PC. If the window is still taller than the screen it gets
+        -- Wider than on PC, limited to the screen. A window taller than the screen gets
         -- shorter instead of smaller; the columns scroll.
         local Viewport = workspace.CurrentCamera.ViewportSize;
 
-        Scale = math.min(Library.MobileScale, (Viewport.X - 10) / Config.Size.X.Offset);
+        Scale = Library.MobileScale;
 
+        local Width = math.min(math.max(Config.Size.X.Offset, Library.MobileWidth), math.floor((Viewport.X - 10) / Scale));
         local Height = math.min(Config.Size.Y.Offset, math.floor((Viewport.Y - 60) / Scale));
         HeightCut = Config.Size.Y.Offset - Height;
-        Config.Size = UDim2.fromOffset(Config.Size.X.Offset, Height);
+        Config.Size = UDim2.fromOffset(Width, Height);
 
         Config.Center = true;
     end;
@@ -3757,29 +3760,42 @@ function Library:CreateWindow(...)
     end))
 
     if Library.IsMobile then
-        local MenuButton = Library:Create('TextButton', {
-            BackgroundColor3 = Library.MainColor;
-            BorderColor3 = Library.AccentColor;
-            Position = UDim2.fromOffset(10, 60);
-            Size = UDim2.fromOffset(56, 28);
-            Font = Library.Font;
-            Text = 'Menu';
-            TextColor3 = Library.FontColor;
-            TextSize = 14;
-            AutoButtonColor = false;
-            ZIndex = 200;
-            Parent = ScreenGui;
-        });
+        local function AddScreenButton(Text, Y)
+            local Button = Library:Create('TextButton', {
+                BackgroundColor3 = Library.MainColor;
+                BorderColor3 = Library.AccentColor;
+                Position = UDim2.fromOffset(10, Y);
+                Size = UDim2.fromOffset(90, 34);
+                Font = Library.Font;
+                Text = Text;
+                TextColor3 = Library.FontColor;
+                TextSize = 15;
+                AutoButtonColor = false;
+                ZIndex = 200;
+                Parent = ScreenGui;
+            });
 
-        Library:AddToRegistry(MenuButton, {
-            BackgroundColor3 = 'MainColor';
-            BorderColor3 = 'AccentColor';
-            TextColor3 = 'FontColor';
-        });
+            Library:AddToRegistry(Button, {
+                BackgroundColor3 = 'MainColor';
+                BorderColor3 = 'AccentColor';
+                TextColor3 = 'FontColor';
+            });
 
-        Library:MakeDraggable(MenuButton, 28);
-        Library:OnPress(MenuButton, function()
+            Library:MakeDraggable(Button, 34);
+
+            return Button;
+        end;
+
+        local ToggleButton = AddScreenButton('Toggle UI', 60);
+        Library:OnPress(ToggleButton, function()
             task.spawn(Library.Toggle);
+        end);
+
+        -- Locked: the window and these buttons stay where they are.
+        local LockButton = AddScreenButton('Lock UI', 100);
+        Library:OnPress(LockButton, function()
+            Library.Locked = not Library.Locked;
+            LockButton.Text = Library.Locked and 'Unlock UI' or 'Lock UI';
         end);
     end;
 
