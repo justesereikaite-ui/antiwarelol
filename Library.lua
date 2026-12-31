@@ -297,28 +297,29 @@ function Library:OnPress(Object, Primary, Secondary, Guard)
     end);
 end;
 
-function Library:MakeDraggable(Instance, Cutoff)
+function Library:MakeDraggable(Instance, Cutoff, IsMainWindow, Target)
     Instance.Active = true;
+    Target = Target or Instance;
 
     Instance.InputBegan:Connect(function(Input)
-        if Library:IsPrimary(Input) and not Library.Locked then
+        if Library:IsPrimary(Input) and not (IsMainWindow and Library.Locked) then
             local StartX, StartY = Library:GetPointer(Input);
             local ObjPos = Vector2.new(
-                StartX - Instance.AbsolutePosition.X,
-                StartY - Instance.AbsolutePosition.Y
+                StartX - Target.AbsolutePosition.X,
+                StartY - Target.AbsolutePosition.Y
             );
 
             if ObjPos.Y > (Cutoff or 40) then
                 return;
             end;
 
-            while Library:IsHeld(Input) and not Library.Locked do
+            while Library:IsHeld(Input) and not (IsMainWindow and Library.Locked) do
                 local X, Y = Library:GetPointer(Input);
-                Instance.Position = UDim2.new(
+                Target.Position = UDim2.new(
                     0,
-                    X - ObjPos.X + (Instance.AbsoluteSize.X * Instance.AnchorPoint.X),
+                    X - ObjPos.X + (Target.AbsoluteSize.X * Target.AnchorPoint.X),
                     0,
-                    Y - ObjPos.Y + (Instance.AbsoluteSize.Y * Instance.AnchorPoint.Y)
+                    Y - ObjPos.Y + (Target.AbsoluteSize.Y * Target.AnchorPoint.Y)
                 );
 
                 RenderStepped:Wait();
@@ -3119,7 +3120,7 @@ function Library:CreateWindow(...)
         Library:Create('UIScale', { Scale = Scale; Parent = Outer; });
     end;
 
-    Library:MakeDraggable(Outer, 25);
+    Library:MakeDraggable(Outer, 25, true);
 
     local Inner = Library:Create('Frame', {
         BackgroundColor3 = Library.MainColor;
@@ -3760,12 +3761,12 @@ function Library:CreateWindow(...)
     end))
 
     if Library.IsMobile then
-        -- Built like the library's own watermark, so they follow the current theme.
-        local function AddScreenButton(Text, Y)
+        -- Look, size and position of the buttons in mstudio45/LinoriaLib (MIT).
+        local function AddScreenButton(Text, OffsetY)
             local Outer = Library:Create('Frame', {
                 BorderColor3 = Color3.new(0, 0, 0);
-                Position = UDim2.fromOffset(10, Y);
-                Size = UDim2.fromOffset(90, 30);
+                Position = UDim2.new(0.008, 0, 0.018, OffsetY);
+                Size = UDim2.new(0, 77, 0, 30);
                 ZIndex = 200;
                 Parent = ScreenGui;
             });
@@ -3780,39 +3781,64 @@ function Library:CreateWindow(...)
             });
 
             Library:AddToRegistry(Inner, {
-                BackgroundColor3 = 'MainColor';
                 BorderColor3 = 'AccentColor';
             });
 
-            local Label = Library:CreateLabel({
+            local InnerFrame = Library:Create('Frame', {
+                BackgroundColor3 = Color3.new(1, 1, 1);
+                BorderSizePixel = 0;
                 Position = UDim2.new(0, 1, 0, 1);
                 Size = UDim2.new(1, -2, 1, -2);
-                Text = Text;
-                TextSize = 14;
-                ZIndex = 203;
+                ZIndex = 202;
                 Parent = Inner;
             });
 
-            Library:OnHighlight(Outer, Outer,
-                { BorderColor3 = 'AccentColor' },
-                { BorderColor3 = 'Black' }
-            );
+            local function GradientColor()
+                return ColorSequence.new({
+                    ColorSequenceKeypoint.new(0, Library:GetDarkerColor(Library.MainColor)),
+                    ColorSequenceKeypoint.new(1, Library.MainColor),
+                });
+            end;
 
-            Library:MakeDraggable(Outer, 30);
+            local Gradient = Library:Create('UIGradient', {
+                Color = GradientColor();
+                Rotation = -90;
+                Parent = InnerFrame;
+            });
 
-            return Outer, Label;
+            Library:AddToRegistry(Gradient, {
+                Color = GradientColor;
+            });
+
+            local Button = Library:Create('TextButton', {
+                Position = UDim2.new(0, 5, 0, 0);
+                Size = UDim2.new(1, -4, 1, 0);
+                BackgroundTransparency = 1;
+                Font = Library.Font;
+                Text = Text;
+                TextColor3 = Library.FontColor;
+                TextSize = 14;
+                TextXAlignment = Enum.TextXAlignment.Left;
+                TextStrokeTransparency = 0;
+                ZIndex = 203;
+                Parent = InnerFrame;
+            });
+
+            Library:MakeDraggable(Button, 30, false, Outer);
+
+            return Button;
         end;
 
-        local ToggleButton = AddScreenButton('Toggle UI', 60);
+        local ToggleButton = AddScreenButton('Toggle UI', 0);
         Library:OnPress(ToggleButton, function()
             task.spawn(Library.Toggle);
         end);
 
-        -- Locked: the window and these buttons stay where they are.
-        local LockButton, LockLabel = AddScreenButton('Lock UI', 96);
+        -- Locked: the menu stays where it is.
+        local LockButton = AddScreenButton('Lock UI', 36);
         Library:OnPress(LockButton, function()
             Library.Locked = not Library.Locked;
-            LockLabel.Text = Library.Locked and 'Unlock UI' or 'Lock UI';
+            LockButton.Text = Library.Locked and 'Unlock UI' or 'Lock UI';
         end);
     end;
 
