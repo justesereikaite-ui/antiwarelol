@@ -60,8 +60,8 @@ def write(path,q,n,uv,f):
     v['g'][:,:3]=np.round(T*127); v['g'][:,3]=np.where((np.cross(n,T)*B).sum(1)<0,-127,127)
     open(path,'wb').write(b'version 2.00\n'+struct.pack('<HBBII',12,40,12,len(q),len(f))+v.tobytes()+f.astype('<u4').tobytes())
 for side in 'LR':
-    G=skin(side,'grip'); R=skin(side,'relaxed'); top,low=G[0][:,1].max(),G[0][:,1].min(); L=top-low
-    for pose,(q,n,uv,f,_) in(('grip',G),('relaxed',R)):
+    G=skin(side,'grip'); top,low=G[0][:,1].max(),G[0][:,1].min(); L=top-low
+    for pose,(q,n,uv,f,_) in(('grip',G),):
         q=q.copy(); q[:,1]-=(top+low)/2; q/=L; e=q[f]; ng=np.cross(e[:,1]-e[:,0],e[:,2]-e[:,0]); agree=((ng*n[f].mean(1)).sum(1)>0).mean()
         fn=f'{out}/jett_{"left" if side=="L" else "right"}_{pose}.mesh'; write(fn,q,n,uv,f); print(os.path.basename(fn),os.path.getsize(fn),'min',q.min(0).round(3),'max',q.max(0).round(3),'ccw-matches-normal',round(agree,4),'finite',np.isfinite(q).all())
 im=Image.open(io.BytesIO(g.img(1))).convert('RGB').resize((1024,1024),Image.LANCZOS); im.save(out+'/jett_hands.png',optimize=True); print('png',os.path.getsize(out+'/jett_hands.png'))
