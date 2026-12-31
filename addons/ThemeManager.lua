@@ -5,6 +5,11 @@ local ThemeManager = {} do
 
 	ThemeManager.Library = nil
 	ThemeManager.BuiltInThemes = {
+		['Red Glass'] = { -4, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"600c1a","AccentColor":"ff2d46","BackgroundColor":"420610","OutlineColor":"a8283c"}') },
+		['Blue Glass'] = { -3, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"0d1a2e","AccentColor":"2d8cff","BackgroundColor":"07101c","OutlineColor":"203f66"}') },
+		['Purple Glass'] = { -2, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1f0d2e","AccentColor":"a94dff","BackgroundColor":"12071c","OutlineColor":"472066"}') },
+		['Green Glass'] = { -1, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"0d2e1c","AccentColor":"2dff8f","BackgroundColor":"071c11","OutlineColor":"206640"}') },
+		['Black Glass'] = { 0, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"141414","AccentColor":"ffffff","BackgroundColor":"0a0a0a","OutlineColor":"3c3c3c"}') },
 		['Default'] 		= { 1, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1c1c1c","AccentColor":"0055ff","BackgroundColor":"141414","OutlineColor":"323232"}') },
 		['BBot'] 			= { 2, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1e1e1e","AccentColor":"7e48a3","BackgroundColor":"232323","OutlineColor":"141414"}') },
 		['Fatality']		= { 3, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1e1842","AccentColor":"c50754","BackgroundColor":"191335","OutlineColor":"3c355d"}') },
@@ -25,10 +30,16 @@ local ThemeManager = {} do
 
 		local scheme = data[2]
 		for idx, col in next, customThemeData or scheme do
-			self.Library[idx] = Color3.fromHex(col)
-			
-			if Options[idx] then
-				Options[idx]:SetValueRGB(Color3.fromHex(col))
+			if idx == 'Glass' then
+				if Options.ThemeManager_Glass then
+					Options.ThemeManager_Glass:SetValue(col)
+				end
+			else
+				self.Library[idx] = Color3.fromHex(col)
+
+				if Options[idx] then
+					Options[idx]:SetValueRGB(Color3.fromHex(col))
+				end
 			end
 		end
 
@@ -49,7 +60,7 @@ local ThemeManager = {} do
 	end
 
 	function ThemeManager:LoadDefault()		
-		local theme = 'Default'
+		local theme = 'Red Glass'
 		local content = isfile(self.Folder .. '/themes/default.txt') and readfile(self.Folder .. '/themes/default.txt')
 
 		local isDefault = true
@@ -81,6 +92,11 @@ local ThemeManager = {} do
 		groupbox:AddLabel('Accent color'):AddColorPicker('AccentColor', { Default = self.Library.AccentColor });
 		groupbox:AddLabel('Outline color'):AddColorPicker('OutlineColor', { Default = self.Library.OutlineColor });
 		groupbox:AddLabel('Font color')	:AddColorPicker('FontColor', { Default = self.Library.FontColor });
+
+		groupbox:AddSlider('ThemeManager_Glass', { Text = 'Glass', Default = math.floor(self.Library.Glass * 100 + 0.5), Min = 0, Max = 80, Rounding = 0, Suffix = '%' })
+		Options.ThemeManager_Glass:OnChanged(function()
+			self.Library:SetGlass(Options.ThemeManager_Glass.Value / 100)
+		end)
 
 		local ThemesArray = {}
 		for Name, Theme in next, self.BuiltInThemes do
@@ -166,6 +182,10 @@ local ThemeManager = {} do
 
 		for _, field in next, fields do
 			theme[field] = Options[field].Value:ToHex()
+		end
+
+		if Options.ThemeManager_Glass then
+			theme.Glass = Options.ThemeManager_Glass.Value
 		end
 
 		writefile(self.Folder .. '/themes/' .. file .. '.json', httpService:JSONEncode(theme))

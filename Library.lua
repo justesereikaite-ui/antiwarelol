@@ -42,10 +42,10 @@ local Library = {
     HudRegistry = {};
 
     FontColor = Color3.fromRGB(255, 255, 255);
-    MainColor = Color3.fromRGB(28, 28, 28);
-    BackgroundColor = Color3.fromRGB(20, 20, 20);
-    AccentColor = Color3.fromRGB(0, 85, 255);
-    OutlineColor = Color3.fromRGB(50, 50, 50);
+    MainColor = Color3.fromRGB(96, 12, 26);
+    BackgroundColor = Color3.fromRGB(66, 6, 16);
+    AccentColor = Color3.fromRGB(255, 45, 70);
+    OutlineColor = Color3.fromRGB(168, 40, 60);
     RiskColor = Color3.fromRGB(255, 50, 50),
 
     Black = Color3.new(0, 0, 0);
@@ -174,7 +174,13 @@ function Library:CreateLabel(Properties, IsHud)
 end;
 
 Library.IsMobile = InputService.TouchEnabled and not InputService.MouseEnabled;
-Library.MobileScale = 0.98;
+Library.MobileScale = 0.85;
+
+-- 0 is solid, higher is more see-through.
+Library.Glass = 0.35;
+Library.GlassRoles = setmetatable({}, { __mode = 'k' });
+Library.TransparencyCache = {};
+Library.Blurs = {};
 Library.Locked = false;
 Library.WindowScale = 1;
 Library.LongPressTime = 0.5;
@@ -295,6 +301,63 @@ function Library:OnPress(Object, Primary, Secondary, Guard)
             end);
         end;
     end);
+end;
+
+function Library:GlassTransparency(Role)
+    local Glass = Library.Glass;
+
+    if Glass <= 0 then
+        return 0;
+    elseif Role == 'shell' then
+        return 1;
+    elseif Role == 'window' then
+        return Glass;
+    elseif Role == 'pane' then
+        return math.min(0.95, Glass + 0.45);
+    end;
+
+    return Glass * 0.9;
+end;
+
+local function ApplyGlass(Instance, Role)
+    local Transparency = Library:GlassTransparency(Role);
+    Instance.BackgroundTransparency = Transparency;
+
+    -- The open/close fade restores from this cache, so it has to follow.
+    local Cache = Library.TransparencyCache[Instance];
+
+    if Cache then
+        Cache.BackgroundTransparency = Transparency;
+    end;
+end;
+
+function Library:SetGlassRole(Instance, Role)
+    Library.GlassRoles[Instance] = Role;
+    ApplyGlass(Instance, Role);
+end;
+
+function Library:SetGlass(Amount)
+    Library.Glass = math.clamp(Amount, 0, 0.9);
+
+    for Instance, Role in next, Library.GlassRoles do
+        ApplyGlass(Instance, Role);
+    end;
+
+    for _, Blur in next, Library.Blurs do
+        Blur.Enabled = Library.Glass > 0;
+    end;
+end;
+
+-- On a phone, pull a popup back so it does not hang off the screen.
+function Library:PopupPosition(X, Y, Width, Height)
+    if Library.IsMobile then
+        local Area = ScreenGui.AbsoluteSize;
+
+        X = math.max(0, math.min(X, Area.X - Width - 2));
+        Y = math.max(0, math.min(Y, Area.Y - Height - 2));
+    end;
+
+    return UDim2.fromOffset(X, Y);
 end;
 
 function Library:MakeDraggable(Instance, Cutoff, IsMainWindow, Target)
@@ -466,6 +529,15 @@ function Library:AddToRegistry(Instance, Properties, IsHud)
     table.insert(Library.Registry, Data);
     Library.RegistryMap[Instance] = Data;
 
+    -- Solid themed frames become glass. Frames that start invisible are left alone.
+    local Color = Properties.BackgroundColor3;
+
+    if (Color == 'MainColor' or Color == 'BackgroundColor')
+        and (Instance:IsA('Frame') or Instance:IsA('ScrollingFrame'))
+        and Instance.BackgroundTransparency ~= 1 then
+        Library:SetGlassRole(Instance, Color == 'BackgroundColor' and 'pane' or 'control');
+    end;
+
     if IsHud then
         table.insert(Library.HudRegistry, Data);
     end;
@@ -600,7 +672,7 @@ do
             Name = 'Color';
             BackgroundColor3 = Color3.new(1, 1, 1);
             BorderColor3 = Color3.new(0, 0, 0);
-            Position = UDim2.fromOffset(DisplayFrame.AbsolutePosition.X, DisplayFrame.AbsolutePosition.Y + 18),
+            Position = Library:PopupPosition(DisplayFrame.AbsolutePosition.X, DisplayFrame.AbsolutePosition.Y + 18, 230, Info.Transparency and 271 or 253),
             Size = UDim2.fromOffset(230, Info.Transparency and 271 or 253);
             Visible = false;
             ZIndex = 15;
@@ -608,7 +680,7 @@ do
         });
 
         DisplayFrame:GetPropertyChangedSignal('AbsolutePosition'):Connect(function()
-            PickerFrameOuter.Position = UDim2.fromOffset(DisplayFrame.AbsolutePosition.X, DisplayFrame.AbsolutePosition.Y + 18);
+            PickerFrameOuter.Position = Library:PopupPosition(DisplayFrame.AbsolutePosition.X, DisplayFrame.AbsolutePosition.Y + 18, 230, Info.Transparency and 271 or 253);
         end)
 
         local PickerFrameInner = Library:Create('Frame', {
@@ -2401,11 +2473,12 @@ do
         });
 
         local function RecalculateListPosition()
-            ListOuter.Position = UDim2.fromOffset(DropdownOuter.AbsolutePosition.X, DropdownOuter.AbsolutePosition.Y + DropdownOuter.AbsoluteSize.Y + 1);
+            ListOuter.Position = Library:PopupPosition(DropdownOuter.AbsolutePosition.X, DropdownOuter.AbsolutePosition.Y + DropdownOuter.AbsoluteSize.Y + 1, DropdownOuter.AbsoluteSize.X, ListOuter.Size.Y.Offset);
         end;
 
         local function RecalculateListSize(YSize)
             ListOuter.Size = UDim2.fromOffset(DropdownOuter.AbsoluteSize.X, YSize or (MAX_DROPDOWN_ITEMS * 20 + 2))
+            RecalculateListPosition();
         end;
 
         RecalculateListPosition();
@@ -3076,22 +3149,19 @@ function Library:CreateWindow(...)
     if typeof(Config.Size) ~= 'UDim2' then Config.Size = UDim2.fromOffset(550, 600) end
 
     local Scale = 1;
+    local HeightCut = 0;
 
     if Library.IsMobile then
-        -- The PC menu, 2% smaller, with the same layout.
+        -- A bit smaller than on PC. A window taller than the screen gets shorter instead of
+        -- smaller; the columns scroll.
         local Viewport = workspace.CurrentCamera.ViewportSize;
 
-        Scale = Library.MobileScale;
+        Scale = math.min(Library.MobileScale, (Viewport.X - 10) / Config.Size.X.Offset);
 
-        -- Centred when it fits. A taller window is pinned by its top edge, so the title bar
-        -- and tabs stay on screen and only the bottom runs off.
-        if Config.Size.Y.Offset * Scale <= Viewport.Y - 60 then
-            Config.Center = true;
-        else
-            Config.Center = false;
-            Config.AnchorPoint = Vector2.new(0.5, 0);
-            Config.Position = UDim2.new(0.5, 0, 0, 2);
-        end;
+        local Height = math.min(Config.Size.Y.Offset, math.floor((Viewport.Y - 60) / Scale));
+        HeightCut = Config.Size.Y.Offset - Height;
+        Config.Size = UDim2.fromOffset(Config.Size.X.Offset, Height);
+        Config.Center = true;
     end;
 
     Library.WindowScale = Scale;
@@ -3136,6 +3206,25 @@ function Library:CreateWindow(...)
         BackgroundColor3 = 'MainColor';
         BorderColor3 = 'AccentColor';
     });
+
+    Library:SetGlassRole(Outer, 'shell');
+    Library:SetGlassRole(Inner, 'window');
+
+    local Stroke = Library:Create('UIStroke', {
+        Color = Library.AccentColor;
+        Thickness = 1;
+        Parent = Inner;
+    });
+
+    Library:AddToRegistry(Stroke, { Color = 'AccentColor' });
+
+    -- Real background blur, on clients that have UIBlur.
+    pcall(function()
+        local Blur = Instance.new('UIBlur');
+        Blur.Enabled = Library.Glass > 0;
+        Blur.Parent = Inner;
+        table.insert(Library.Blurs, Blur);
+    end);
 
     local WindowLabel = Library:CreateLabel({
         Position = UDim2.new(0, 7, 0, 0);
@@ -3265,7 +3354,7 @@ function Library:CreateWindow(...)
             BackgroundTransparency = 1;
             BorderSizePixel = 0;
             Position = UDim2.new(0, 8 - 1, 0, 8 - 1);
-            Size = UDim2.new(0.5, -12 + 2, 0, 507 + 2);
+            Size = UDim2.new(0.5, -12 + 2, 0, 507 + 2 - HeightCut);
             CanvasSize = UDim2.new(0, 0, 0, 0);
             BottomImage = '';
             TopImage = '';
@@ -3278,7 +3367,7 @@ function Library:CreateWindow(...)
             BackgroundTransparency = 1;
             BorderSizePixel = 0;
             Position = UDim2.new(0.5, 4 + 1, 0, 8 - 1);
-            Size = UDim2.new(0.5, -12 + 2, 0, 507 + 2);
+            Size = UDim2.new(0.5, -12 + 2, 0, 507 + 2 - HeightCut);
             CanvasSize = UDim2.new(0, 0, 0, 0);
             BottomImage = '';
             TopImage = '';
@@ -3651,7 +3740,7 @@ function Library:CreateWindow(...)
         Parent = ScreenGui;
     });
 
-    local TransparencyCache = {};
+    local TransparencyCache = Library.TransparencyCache;
     local Toggled = false;
     local Fading = false;
 
