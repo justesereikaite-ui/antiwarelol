@@ -32,4 +32,15 @@ PC input and window size are unchanged.
 
 The settings tab also has configs (create, load, overwrite, autoload) and switches for the watermark and keybind list.
 
-The default theme is Red: solid dark with a red outline, like the two screen buttons. Red Glass and other glass themes are in the list. `Example.lua` is an empty menu with a settings tab where you can change each colour, set the glass strength (0 is solid), pick a built-in theme and save your own. Real background blur uses Roblox's `UIBlur` where the client has it; elsewhere the glass is plain transparency.
+The default theme is Red: solid dark with a red outline, like the two screen buttons. Red Glass and other glass themes are in the list. In the Settings tab you can change each colour, set the glass strength (0 is solid), pick a built-in theme and save your own. Real background blur uses Roblox's `UIBlur` where the client has it; elsewhere the glass is plain transparency.
+
+## Rivals
+
+`Example.lua` is the menu for RIVALS, with the tabs Main, HvH, Visuals and Settings. HvH and Visuals are empty for now. `Rivals.lua` holds the silent aim and the FOV circle.
+
+- Silent aim gets the local fighter from `FighterController` and overrides its `GetCameraData` with `rawset`. Turning it off or unloading the menu puts the original back.
+- It picks the enemy closest to the crosshair inside the circle. Options: hit part (Head, Body, Closest) and visible only. Throwables are left alone.
+- FOV circle: radius 10 to 1000, thickness, outline and fill colour with transparency.
+- The status line in Main says what is wrong if a game module is missing.
+
+All names taken from the game are at the top of `Rivals.lua` with their source. They have not been checked in a live client.
