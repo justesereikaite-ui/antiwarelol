@@ -5,11 +5,12 @@ local ThemeManager = {} do
 
 	ThemeManager.Library = nil
 	ThemeManager.BuiltInThemes = {
-		['Red Glass'] = { -4, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"600c1a","AccentColor":"ff2d46","BackgroundColor":"420610","OutlineColor":"a8283c"}') },
-		['Blue Glass'] = { -3, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"0d1a2e","AccentColor":"2d8cff","BackgroundColor":"07101c","OutlineColor":"203f66"}') },
-		['Purple Glass'] = { -2, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1f0d2e","AccentColor":"a94dff","BackgroundColor":"12071c","OutlineColor":"472066"}') },
-		['Green Glass'] = { -1, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"0d2e1c","AccentColor":"2dff8f","BackgroundColor":"071c11","OutlineColor":"206640"}') },
-		['Black Glass'] = { 0, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"141414","AccentColor":"ffffff","BackgroundColor":"0a0a0a","OutlineColor":"3c3c3c"}') },
+		['Red'] = { -5, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1c1c1c","AccentColor":"ff2d46","BackgroundColor":"141414","OutlineColor":"323232","Glass":0}') },
+		['Red Glass'] = { -4, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"600c1a","AccentColor":"ff2d46","BackgroundColor":"420610","OutlineColor":"a8283c","Glass":35}') },
+		['Blue Glass'] = { -3, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"0d1a2e","AccentColor":"2d8cff","BackgroundColor":"07101c","OutlineColor":"203f66","Glass":35}') },
+		['Purple Glass'] = { -2, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1f0d2e","AccentColor":"a94dff","BackgroundColor":"12071c","OutlineColor":"472066","Glass":35}') },
+		['Green Glass'] = { -1, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"0d2e1c","AccentColor":"2dff8f","BackgroundColor":"071c11","OutlineColor":"206640","Glass":35}') },
+		['Black Glass'] = { 0, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"141414","AccentColor":"ffffff","BackgroundColor":"0a0a0a","OutlineColor":"3c3c3c","Glass":35}') },
 		['Default'] 		= { 1, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1c1c1c","AccentColor":"0055ff","BackgroundColor":"141414","OutlineColor":"323232"}') },
 		['BBot'] 			= { 2, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1e1e1e","AccentColor":"7e48a3","BackgroundColor":"232323","OutlineColor":"141414"}') },
 		['Fatality']		= { 3, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1e1842","AccentColor":"c50754","BackgroundColor":"191335","OutlineColor":"3c355d"}') },
@@ -60,7 +61,7 @@ local ThemeManager = {} do
 	end
 
 	function ThemeManager:LoadDefault()		
-		local theme = 'Red Glass'
+		local theme = 'Red'
 		local content = isfile(self.Folder .. '/themes/default.txt') and readfile(self.Folder .. '/themes/default.txt')
 
 		local isDefault = true

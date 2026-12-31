@@ -42,10 +42,10 @@ local Library = {
     HudRegistry = {};
 
     FontColor = Color3.fromRGB(255, 255, 255);
-    MainColor = Color3.fromRGB(96, 12, 26);
-    BackgroundColor = Color3.fromRGB(66, 6, 16);
+    MainColor = Color3.fromRGB(28, 28, 28);
+    BackgroundColor = Color3.fromRGB(20, 20, 20);
     AccentColor = Color3.fromRGB(255, 45, 70);
-    OutlineColor = Color3.fromRGB(168, 40, 60);
+    OutlineColor = Color3.fromRGB(50, 50, 50);
     RiskColor = Color3.fromRGB(255, 50, 50),
 
     Black = Color3.new(0, 0, 0);
@@ -174,10 +174,10 @@ function Library:CreateLabel(Properties, IsHud)
 end;
 
 Library.IsMobile = InputService.TouchEnabled and not InputService.MouseEnabled;
-Library.MobileScale = 0.85;
+Library.MobileScale = 1.15;
 
 -- 0 is solid, higher is more see-through.
-Library.Glass = 0.35;
+Library.Glass = 0;
 Library.GlassRoles = setmetatable({}, { __mode = 'k' });
 Library.TransparencyCache = {};
 Library.Blurs = {};
@@ -3152,16 +3152,28 @@ function Library:CreateWindow(...)
     local HeightCut = 0;
 
     if Library.IsMobile then
-        -- A bit smaller than on PC. A window taller than the screen gets shorter instead of
-        -- smaller; the columns scroll.
+        -- As big as the screen allows: everything enlarged, filling the space right of the
+        -- screen buttons and the whole height. The columns scroll.
         local Viewport = workspace.CurrentCamera.ViewportSize;
+        local Area = ScreenGui.AbsoluteSize;
 
-        Scale = math.min(Library.MobileScale, (Viewport.X - 10) / Config.Size.X.Offset);
+        Scale = Library.MobileScale;
 
-        local Height = math.min(Config.Size.Y.Offset, math.floor((Viewport.Y - 60) / Scale));
+        -- On a narrow (upright) screen the window takes the full width instead.
+        local Beside = Viewport.X - 100;
+        local Fits = Beside >= Config.Size.X.Offset * Scale;
+        local Width = math.floor((Fits and Beside or math.min(Config.Size.X.Offset * Scale, Viewport.X - 10)) / Scale);
+        local Height = math.min(Config.Size.Y.Offset, math.floor((Area.Y - 6) / Scale));
         HeightCut = Config.Size.Y.Offset - Height;
-        Config.Size = UDim2.fromOffset(Config.Size.X.Offset, Height);
-        Config.Center = true;
+        Config.Size = UDim2.fromOffset(Width, Height);
+
+        if Fits then
+            Config.Center = false;
+            Config.AnchorPoint = Vector2.new(1, 0.5);
+            Config.Position = UDim2.new(1, -4, 0.5, 0);
+        else
+            Config.Center = true;
+        end;
     end;
 
     Library.WindowScale = Scale;

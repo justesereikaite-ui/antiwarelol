@@ -23,11 +23,11 @@ On a touch device without a mouse:
 
 - Tap to click, swipe to scroll, hold for half a second for the right-click action.
 - `Toggle UI` opens and closes the window. `Lock UI` stops the window from being dragged. The two buttons look like the ones in [mstudio45/LinoriaLib](https://github.com/mstudio45/LinoriaLib) (MIT) and can be dragged.
-- The window is drawn at 85% (`Library.MobileScale`) and made shorter if the screen is low; the columns scroll.
+- Everything is 15% bigger than on PC (`Library.MobileScale`). The window fills the space right of the two buttons and the screen height; the columns scroll.
 - Tapping a keybind in `Toggle` mode triggers it. `Hold` keybinds need a keyboard.
 
 PC input and window size are unchanged.
 
 ## Themes
 
-The default theme is Red Glass. `Example.lua` is an empty menu with a settings tab where you can change each colour, set the glass strength (0 is solid), pick a built-in theme and save your own. Real background blur uses Roblox's `UIBlur` where the client has it; elsewhere the glass is plain transparency.
+The default theme is Red: solid dark with a red outline, like the two screen buttons. Red Glass and other glass themes are in the list. `Example.lua` is an empty menu with a settings tab where you can change each colour, set the glass strength (0 is solid), pick a built-in theme and save your own. Real background blur uses Roblox's `UIBlur` where the client has it; elsewhere the glass is plain transparency.
