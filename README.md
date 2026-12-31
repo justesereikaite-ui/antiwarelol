@@ -30,4 +30,6 @@ PC input and window size are unchanged.
 
 ## Themes
 
+The settings tab also has configs (create, load, overwrite, autoload) and switches for the watermark and keybind list.
+
 The default theme is Red: solid dark with a red outline, like the two screen buttons. Red Glass and other glass themes are in the list. `Example.lua` is an empty menu with a settings tab where you can change each colour, set the glass strength (0 is solid), pick a built-in theme and save your own. Real background blur uses Roblox's `UIBlur` where the client has it; elsewhere the glass is plain transparency.
