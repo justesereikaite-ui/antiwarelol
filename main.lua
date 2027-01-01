@@ -131,6 +131,26 @@ HandsBox:AddToggle("HandsEnabled", {
     Default = false,
 })
 
+local GunBox = Tabs.Visuals:AddLeftGroupbox("Gun look")
+
+GunBox:AddToggle("GunStyleEnabled", {
+    Text = "Custom gun look",
+    Tooltip = "Changes the gun in your hands, works with any skin",
+    Default = false,
+}):AddColorPicker("GunColor", {
+    Title = "Gun color",
+    Default = Color3.fromRGB(170, 0, 255),
+})
+
+GunBox:AddDropdown("GunMaterial", {
+    Text = "Type",
+    Values = {
+        "ForceField", "Neon", "Glass", "SmoothPlastic", "Plastic", "Metal", "CorrodedMetal", "DiamondPlate", "Foil",
+        "Ice", "Marble", "Granite", "Slate", "Concrete", "Brick", "Wood", "WoodPlanks", "Fabric", "Sand", "Grass",
+    },
+    Default = 1,
+})
+
 local SkinBox = Tabs.Visuals:AddRightGroupbox("Skins")
 
 --// Arm finder \\--
@@ -234,15 +254,64 @@ local function DescribeNearbyParts()
     return table.concat(Lines, "\n")
 end
 
+--// First-person view \\--
+local ViewBinding = Config.Title .. "View"
+local ViewUsers = {}
+local CurrentArms = {}
+local LastArmSearch = 0
+local ArmsMissingSince
+local MissingArmsDelay = 5
+
+local function WarnAboutMissingArms()
+    if next(CurrentArms) or ArmsMissingSince == false then
+        ArmsMissingSince = false
+        return
+    end
+
+    ArmsMissingSince = ArmsMissingSince or os.clock()
+    if os.clock() - ArmsMissingSince >= MissingArmsDelay then
+        ArmsMissingSince = false
+        Library:Notify("No first-person arms found yet. Hold a weapon, then use Copy debug info in Settings", 8)
+    end
+end
+
+local function UpdateView()
+    local Camera = workspace.CurrentCamera
+    if os.clock() - LastArmSearch >= ArmSearch.Interval then
+        LastArmSearch = os.clock()
+        CurrentArms = FindArms(Camera.CFrame.Position)
+        WarnAboutMissingArms()
+    end
+
+    for _, Update in ViewUsers do
+        Update(Camera)
+    end
+end
+
+-- The hands and the gun look share one arm search, which only runs while at least one of them is on.
+local function SetViewUser(Name, Update)
+    local WasActive = next(ViewUsers) ~= nil
+    ViewUsers[Name] = Update
+    local IsActive = next(ViewUsers) ~= nil
+
+    if IsActive and not WasActive then
+        StartArmFinder()
+        -- After every other render step, so the hands copy the finished pose of this frame.
+        RunService:BindToRenderStep(ViewBinding, Enum.RenderPriority.Last.Value + 1, UpdateView)
+    elseif WasActive and not IsActive then
+        RunService:UnbindFromRenderStep(ViewBinding)
+        StopArmFinder()
+        CurrentArms = {}
+        LastArmSearch = 0
+        ArmsMissingSince = nil
+    end
+end
+
 --// Valorant hands \\--
 local HandIds
 local HandParts = {}
 local HiddenArms = {}
 local HandEnds = setmetatable({}, { __mode = "k" })
-local CurrentArms = {}
-local LastArmSearch = 0
-local ArmsMissingSince
-local MissingArmsDelay = 5
 
 local function DownloadHandFile(Name)
     local Path = HandAssets.Folder .. "/" .. Name
@@ -382,27 +451,7 @@ local function UpdateHand(Side, Arm, Camera)
     HideArm(Arm)
 end
 
-local function WarnAboutMissingArms()
-    if next(CurrentArms) or ArmsMissingSince == false then
-        ArmsMissingSince = false
-        return
-    end
-
-    ArmsMissingSince = ArmsMissingSince or os.clock()
-    if os.clock() - ArmsMissingSince >= MissingArmsDelay then
-        ArmsMissingSince = false
-        Library:Notify("No first-person arms found yet. Hold a weapon, then use Copy debug info in Settings", 8)
-    end
-end
-
-local function UpdateHands()
-    local Camera = workspace.CurrentCamera
-    if os.clock() - LastArmSearch >= ArmSearch.Interval then
-        LastArmSearch = os.clock()
-        CurrentArms = FindArms(Camera.CFrame.Position)
-        WarnAboutMissingArms()
-    end
-
+local function UpdateHands(Camera)
     for Arm in HiddenArms do
         if Arm ~= CurrentArms.Left and Arm ~= CurrentArms.Right then
             ShowArm(Arm)
@@ -419,17 +468,8 @@ local function UpdateHands()
     end
 end
 
-local HandsBinding = Config.Title .. "Hands"
-local HandsRunning = false
-
 local function StopHands()
-    if not HandsRunning then
-        return
-    end
-
-    HandsRunning = false
-    RunService:UnbindFromRenderStep(HandsBinding)
-    StopArmFinder()
+    SetViewUser("Hands", nil)
     for Arm in HiddenArms do
         ShowArm(Arm)
     end
@@ -437,14 +477,12 @@ local function StopHands()
         Hand.Part:Destroy()
     end
     table.clear(HandParts)
-    CurrentArms = {}
-    ArmsMissingSince = nil
 end
 
 local HandsLoading = false
 
 local function StartHands()
-    if HandsRunning or HandsLoading then
+    if HandsLoading then
         return
     end
 
@@ -463,14 +501,9 @@ local function StartHands()
         HandIds = Result
     end
 
-    if not Toggles.HandsEnabled.Value then
-        return
+    if Toggles.HandsEnabled.Value then
+        SetViewUser("Hands", UpdateHands)
     end
-
-    HandsRunning = true
-    StartArmFinder()
-    -- After every other render step, so the hands copy the finished pose of this frame.
-    RunService:BindToRenderStep(HandsBinding, Enum.RenderPriority.Last.Value + 1, UpdateHands)
 end
 
 Toggles.HandsEnabled:OnChanged(function()
@@ -482,6 +515,137 @@ Toggles.HandsEnabled:OnChanged(function()
 end)
 
 Library:OnUnload(StopHands)
+
+--// Gun look \\--
+local StyledParts = {}
+local LastGunUpdate = 0
+
+-- Only the arm's own model and its direct parent are searched. Workspace also counts as a Model for IsA,
+-- so the class is compared exactly to never reach the map.
+local function GetGunParts(Arm)
+    local Model = GetModel(Arm)
+
+    for _, Container in { Model, Model.Parent } do
+        local Parts = {}
+        if Container.ClassName == "Model" or Container.ClassName == "Folder" then
+            for _, Part in Container:GetDescendants() do
+                if Part:IsA("BasePart") and not ArmParts[Part]
+                    and (Part.Position - Arm.Position).Magnitude <= ArmSearch.MaxDistance then
+                    Parts[Part] = true
+                end
+            end
+        end
+        if next(Parts) then
+            return Parts
+        end
+    end
+
+    return {}
+end
+
+-- Textures cover the material and the color, so they are taken off and kept for later.
+local function SaveLook(Part)
+    local Saved = { Properties = { [Part] = { "Material", "MaterialVariant", "Color" } }, Removed = {} }
+    if Part:IsA("MeshPart") then
+        table.insert(Saved.Properties[Part], "TextureID")
+    elseif Part:IsA("PartOperation") then
+        table.insert(Saved.Properties[Part], "UsePartColor")
+    end
+
+    for _, Child in Part:GetChildren() do
+        if Child:IsA("SurfaceAppearance") or Child:IsA("Decal") then
+            table.insert(Saved.Removed, Child)
+        elseif Child:IsA("SpecialMesh") then
+            Saved.Properties[Child] = { "TextureId", "VertexColor" }
+        end
+    end
+
+    for Object, Names in Saved.Properties do
+        local Values = {}
+        for _, Name in Names do
+            Values[Name] = Object[Name]
+        end
+        Saved.Properties[Object] = Values
+    end
+    StyledParts[Part] = Saved
+    return Saved
+end
+
+local function StyleGunPart(Part, Material, Color)
+    local Saved = StyledParts[Part] or SaveLook(Part)
+    for _, Child in Saved.Removed do
+        Child.Parent = nil
+    end
+
+    Part.Material = Material
+    Part.MaterialVariant = ""
+    Part.Color = Color
+    if Part:IsA("MeshPart") then
+        Part.TextureID = ""
+    elseif Part:IsA("PartOperation") then
+        Part.UsePartColor = true
+    end
+    for Object in Saved.Properties do
+        if Object ~= Part then
+            Object.TextureId = ""
+            Object.VertexColor = Vector3.new(1, 1, 1)
+        end
+    end
+end
+
+local function RestoreGunPart(Part)
+    local Saved = StyledParts[Part]
+    StyledParts[Part] = nil
+    for Object, Values in Saved.Properties do
+        for Name, Value in Values do
+            Object[Name] = Value
+        end
+    end
+    for _, Child in Saved.Removed do
+        Child.Parent = Part
+    end
+end
+
+local function UpdateGunLook()
+    if os.clock() - LastGunUpdate < ArmSearch.Interval then
+        return
+    end
+    LastGunUpdate = os.clock()
+
+    local Arm = CurrentArms.Right or CurrentArms.Left
+    local Parts = Arm and GetGunParts(Arm) or {}
+    for Part in StyledParts do
+        if not Parts[Part] then
+            RestoreGunPart(Part)
+        end
+    end
+    for Part in Parts do
+        StyleGunPart(Part, Enum.Material[Options.GunMaterial.Value], Options.GunColor.Value)
+    end
+end
+
+local function StopGunLook()
+    SetViewUser("GunLook", nil)
+    for Part in StyledParts do
+        RestoreGunPart(Part)
+    end
+end
+
+Toggles.GunStyleEnabled:OnChanged(function()
+    if Toggles.GunStyleEnabled.Value then
+        SetViewUser("GunLook", UpdateGunLook)
+    else
+        StopGunLook()
+    end
+end)
+
+local function RefreshGunLook()
+    LastGunUpdate = 0
+end
+Options.GunMaterial:OnChanged(RefreshGunLook)
+Options.GunColor:OnChanged(RefreshGunLook)
+
+Library:OnUnload(StopGunLook)
 
 --// Skin catalog \\--
 local ModelIndex
@@ -804,11 +968,12 @@ end
 local DefaultSkin = "Default"
 local Panel
 local PanelColors = {
-    Back = Color3.fromRGB(8, 8, 8),
-    Column = Color3.fromRGB(16, 16, 16),
-    Button = Color3.fromRGB(26, 26, 26),
-    Text = Color3.fromRGB(235, 235, 235),
-    Muted = Color3.fromRGB(140, 140, 140),
+    Back = Color3.new(0, 0, 0),
+    Cell = Color3.fromRGB(12, 12, 12),
+    Selected = Color3.fromRGB(38, 38, 38),
+    Border = Color3.fromRGB(45, 45, 45),
+    Text = Color3.new(1, 1, 1),
+    Muted = Color3.fromRGB(150, 150, 150),
 }
 
 local function ParentGui(Gui)
@@ -833,9 +998,18 @@ local function CreateElement(ClassName, Properties, Radius)
     return Element
 end
 
+local function AddBorder(Element, Color)
+    local Border = Instance.new("UIStroke")
+    Border.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    Border.Color = Color
+    Border.Thickness = 1
+    Border.Parent = Element
+    return Border
+end
+
 local function CreateButton(Parent, Text, OnClick)
     local Button = CreateElement("TextButton", {
-        BackgroundColor3 = PanelColors.Button,
+        BackgroundColor3 = PanelColors.Cell,
         AutoButtonColor = true,
         Font = Enum.Font.Code,
         Text = Text,
@@ -847,55 +1021,21 @@ local function CreateButton(Parent, Text, OnClick)
     return Button
 end
 
-local function CreateList(Parent, Position, Size)
-    local List = CreateElement("ScrollingFrame", {
-        BackgroundColor3 = PanelColors.Column,
-        Position = Position,
-        Size = Size,
+local function CreateList(Parent, Left, Width)
+    return CreateElement("ScrollingFrame", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(Left, 40),
+        Size = UDim2.new(0, Width, 1, -48),
         CanvasSize = UDim2.new(),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ScrollingDirection = Enum.ScrollingDirection.Y,
         ScrollBarThickness = 3,
+        ScrollBarImageColor3 = PanelColors.Muted,
         Parent = Parent,
-    }, 6)
-
-    local Layout = Instance.new("UIListLayout")
-    Layout.Padding = UDim.new(0, 4)
-    Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-    Layout.SortOrder = Enum.SortOrder.LayoutOrder
-    Layout.Parent = List
-
-    return List
+    })
 end
 
-local function FillList(List, Names, OnClick)
-    for _, Child in List:GetChildren() do
-        if Child:IsA("TextButton") then
-            Child:Destroy()
-        end
-    end
-    for Index, Name in Names do
-        local Button = CreateButton(List, Name, function()
-            OnClick(Name)
-        end)
-        Button.Name = Name
-        Button.LayoutOrder = Index
-        Button.Size = UDim2.new(1, -10, 0, 34)
-        Button.TextTruncate = Enum.TextTruncate.AtEnd
-    end
-    List.CanvasPosition = Vector2.new()
-end
-
-local function MarkList(List, Selected, IsActive)
-    for _, Button in List:GetChildren() do
-        if Button:IsA("TextButton") then
-            Button.BackgroundColor3 = Button.Name == Selected and Library.AccentColor or PanelColors.Button
-            Button.Text = (IsActive(Button.Name) and "* " or "") .. Button.Name
-        end
-    end
-end
-
-local function GetPreviewTemplate(Weapon, Skin)
+-- The original parts of a replaced weapon are kept aside, so "Default" still shows the normal look.
+local function GetPictureParts(Weapon, Skin)
     if Skin ~= DefaultSkin then
         return PairTemplates(Weapon, Skin)[1].Skin:GetChildren()
     end
@@ -905,11 +1045,11 @@ local function GetPreviewTemplate(Weapon, Skin)
     return Saved and Saved.Children or Template:GetChildren()
 end
 
-local function ShowPreview(Weapon, Skin)
-    Panel.Preview:ClearAllChildren()
+local function DrawPicture(Viewport, Weapon, Skin)
+    Viewport:ClearAllChildren()
 
     local Model = Instance.new("Model")
-    for _, Child in GetPreviewTemplate(Weapon, Skin) do
+    for _, Child in GetPictureParts(Weapon, Skin) do
         local Copy = Child:Clone()
         if Copy then
             Copy.Parent = Model
@@ -920,18 +1060,105 @@ local function ShowPreview(Weapon, Skin)
             Part:Destroy()
         end
     end
-    Model.Parent = Panel.Preview
+    Model.Parent = Viewport
 
     -- Seen from its thinnest horizontal side, which is the side view of a gun.
     local Frame, Size = Model:GetBoundingBox()
     local Side = Size.X <= Size.Z and Frame.XVector or Frame.ZVector
-    local Distance = math.max(Size.X, Size.Y, Size.Z, 0.1) * 1.4
+    local HalfWidth = math.max(Size.X, Size.Z, 0.1) / 2
+    local HalfHeight = math.max(Size.Y, 0.1) / 2
 
     local Camera = Instance.new("Camera")
-    Camera.FieldOfView = 40
+    Camera.FieldOfView = 30
+    local Slope = math.tan(math.rad(Camera.FieldOfView / 2))
+    local Aspect = Viewport.AbsoluteSize.X / math.max(Viewport.AbsoluteSize.Y, 1)
+    local Distance = math.max(HalfHeight / Slope, HalfWidth / (Slope * Aspect)) * 1.15 + math.min(Size.X, Size.Z) / 2
     Camera.CFrame = CFrame.lookAt(Frame.Position + Side * Distance, Frame.Position)
-    Camera.Parent = Panel.Preview
-    Panel.Preview.CurrentCamera = Camera
+    Camera.Parent = Viewport
+    Viewport.CurrentCamera = Camera
+end
+
+local function CreateViewport(Parent, Position, Size)
+    return CreateElement("ViewportFrame", {
+        BackgroundTransparency = 1,
+        Position = Position,
+        Size = Size,
+        LightColor = Color3.new(1, 1, 1),
+        Ambient = Color3.fromRGB(190, 190, 190),
+        Parent = Parent,
+    })
+end
+
+local PicturesPerFrame = 2
+local CellHeight, CellGap = 78, 6
+local PictureRuns = {}
+
+local function FillList(List, Columns, Names, GetPicture, OnClick)
+    for _, Child in List:GetChildren() do
+        Child:Destroy()
+    end
+
+    local CellWidth = math.floor((List.Size.X.Offset - 8 - CellGap * (Columns - 1)) / Columns)
+    local Pictures = {}
+    for Index, Name in Names do
+        local Column, Row = (Index - 1) % Columns, math.floor((Index - 1) / Columns)
+        local Cell = CreateButton(List, "", function()
+            OnClick(Name)
+        end)
+        Cell.Name = Name
+        Cell.Position = UDim2.fromOffset(2 + Column * (CellWidth + CellGap), 2 + Row * (CellHeight + CellGap))
+        Cell.Size = UDim2.fromOffset(CellWidth, CellHeight)
+        AddBorder(Cell, PanelColors.Border).Name = "Border"
+
+        CreateElement("TextLabel", {
+            Name = "Title",
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0, 4, 1, -20),
+            Size = UDim2.new(1, -8, 0, 18),
+            Font = Enum.Font.Code,
+            Text = Name,
+            TextColor3 = PanelColors.Text,
+            TextSize = 12,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Parent = Cell,
+        })
+        CreateElement("Frame", {
+            Name = "InUse",
+            BackgroundColor3 = PanelColors.Text,
+            Position = UDim2.new(1, -12, 0, 6),
+            Size = UDim2.fromOffset(6, 6),
+            Visible = false,
+            Parent = Cell,
+        }, 3)
+        Pictures[Index] = CreateViewport(Cell, UDim2.fromOffset(4, 4), UDim2.new(1, -8, 1, -24))
+    end
+
+    List.CanvasSize = UDim2.fromOffset(0, math.ceil(#Names / Columns) * (CellHeight + CellGap))
+    List.CanvasPosition = Vector2.zero
+
+    -- Drawn a few per frame so a long list does not freeze the game.
+    local Run = {}
+    PictureRuns[List] = Run
+    task.spawn(function()
+        for Index, Name in Names do
+            if Index > 1 and (Index - 1) % PicturesPerFrame == 0 then
+                task.wait()
+            end
+            if PictureRuns[List] ~= Run or Library.Unloaded then
+                return
+            end
+            DrawPicture(Pictures[Index], GetPicture(Name))
+        end
+    end)
+end
+
+local function MarkList(List, Selected, IsInUse)
+    for _, Cell in List:GetChildren() do
+        local IsSelected = Cell.Name == Selected
+        Cell.BackgroundColor3 = IsSelected and PanelColors.Selected or PanelColors.Cell
+        Cell.Border.Color = IsSelected and PanelColors.Text or PanelColors.Border
+        Cell.InUse.Visible = IsInUse(Cell.Name)
+    end
 end
 
 local function RefreshPanel()
@@ -947,7 +1174,7 @@ end
 local function SelectSkin(Skin)
     Panel.Skin = Skin
     Panel.Status.Text = ""
-    ShowPreview(Panel.Weapon, Skin)
+    DrawPicture(Panel.Preview, Panel.Weapon, Skin)
     RefreshPanel()
 end
 
@@ -956,7 +1183,9 @@ local function SelectWeapon(Weapon)
 
     local Names = { DefaultSkin }
     table.move(Catalog.Skins[Weapon], 1, #Catalog.Skins[Weapon], 2, Names)
-    FillList(Panel.SkinList, Names, SelectSkin)
+    FillList(Panel.SkinList, 2, Names, function(Skin)
+        return Weapon, Skin
+    end, SelectSkin)
     SelectSkin(SelectedSkins[Weapon] or DefaultSkin)
 end
 
@@ -993,6 +1222,7 @@ local function CreatePanel()
         Size = UDim2.fromOffset(620, math.clamp(FreeHeight - 10, 220, 460)),
         Parent = Gui,
     }, 8)
+    AddBorder(Back, PanelColors.Border)
 
     CreateElement("TextLabel", {
         BackgroundTransparency = 1,
@@ -1012,22 +1242,14 @@ local function CreatePanel()
     -- Modal frees the mouse while the panel is open in first person.
     Close.Modal = true
 
-    local WeaponList = CreateList(Back, UDim2.fromOffset(8, 40), UDim2.new(0, 170, 1, -48))
-    local SkinList = CreateList(Back, UDim2.fromOffset(186, 40), UDim2.new(0, 190, 1, -48))
-
-    local Preview = CreateElement("ViewportFrame", {
-        BackgroundColor3 = PanelColors.Column,
-        Position = UDim2.fromOffset(384, 40),
-        Size = UDim2.new(1, -392, 1, -178),
-        LightColor = Color3.new(1, 1, 1),
-        Ambient = Color3.fromRGB(170, 170, 170),
-        Parent = Back,
-    }, 6)
+    local WeaponList = CreateList(Back, 8, 146)
+    local SkinList = CreateList(Back, 162, 256)
+    local Preview = CreateViewport(Back, UDim2.fromOffset(426, 40), UDim2.new(1, -434, 1, -178))
 
     local Title = CreateElement("TextLabel", {
         BackgroundTransparency = 1,
-        Position = UDim2.new(0, 384, 1, -134),
-        Size = UDim2.new(1, -392, 0, 36),
+        Position = UDim2.new(0, 426, 1, -134),
+        Size = UDim2.new(1, -434, 0, 36),
         Font = Enum.Font.Code,
         Text = "",
         TextColor3 = PanelColors.Text,
@@ -1037,15 +1259,15 @@ local function CreatePanel()
     })
 
     local Confirm = CreateButton(Back, "Confirm", ConfirmSkin)
-    Confirm.BackgroundColor3 = Library.AccentColor
-    Confirm.Position = UDim2.new(0, 384, 1, -94)
-    Confirm.Size = UDim2.new(1, -392, 0, 40)
+    AddBorder(Confirm, PanelColors.Text)
+    Confirm.Position = UDim2.new(0, 426, 1, -94)
+    Confirm.Size = UDim2.new(1, -434, 0, 40)
     Confirm.TextSize = 16
 
     local Status = CreateElement("TextLabel", {
         BackgroundTransparency = 1,
-        Position = UDim2.new(0, 384, 1, -50),
-        Size = UDim2.new(1, -392, 0, 42),
+        Position = UDim2.new(0, 426, 1, -50),
+        Size = UDim2.new(1, -434, 0, 42),
         Font = Enum.Font.Code,
         Text = "",
         TextColor3 = PanelColors.Muted,
@@ -1075,7 +1297,9 @@ local function OpenPanel()
 
     if not Panel then
         CreatePanel()
-        FillList(Panel.WeaponList, Catalog.Weapons, SelectWeapon)
+        FillList(Panel.WeaponList, 1, Catalog.Weapons, function(Weapon)
+            return Weapon, DefaultSkin
+        end, SelectWeapon)
         SelectWeapon(Catalog.Weapons[1])
         Panel.Status.Text = CatalogInfo.Missing > 0
             and ("%d skins are hidden because their models are not loaded"):format(CatalogInfo.Missing) or ""
