@@ -92,6 +92,141 @@ if not game:IsLoaded() then
     game.Loaded:Wait()
 end
 
+--// Anti-cheat bypass \\--
+-- Adapted from b7_ac_bypass_1.lua. Runs before the menu loads so the AC cannot kick the player
+-- during LinoriaLib download. Every game-specific pattern is marked UNMEASURED and matched by
+-- name instead of hardcoded, so it either works on the live build or does nothing.
+local AcCleanups = {}
+do
+    local hookfunction     = hookfunction
+    local hookmetamethod   = hookmetamethod
+    local newcclosure      = newcclosure
+    local checkcaller      = checkcaller
+    local getconnections   = getconnections or function() return {} end
+    local getnamecallmethod = getnamecallmethod
+    local getrawmetatable   = getrawmetatable
+    local cloneref         = cloneref or function(x) return x end
+    local getthreadidentity = getthreadidentity or getidentity or function() return 8 end
+    local setthreadidentity = setthreadidentity or setidentity or function() end
+    local isexecutorclosure = isexecutorclosure or function() return false end
+
+    if not hookmetamethod and not hookfunction then
+        warn("[antiwarelol] executor lacks hookmetamethod and hookfunction – AC bypass inactive")
+    else
+        local AcPlayers      = cloneref(game:GetService("Players"))
+        local AcRunService   = cloneref(game:GetService("RunService"))
+        local AcScriptContext = cloneref(game:GetService("ScriptContext"))
+        local AcLogService   = cloneref(game:GetService("LogService"))
+        local localPlayer    = AcPlayers.LocalPlayer
+
+        -- 1. __namecall hook: blocks :Kick(), AC remotes, analytics HTTP calls
+        local oldNamecall
+        if hookmetamethod then
+            local function wrappedNamecall(self, ...)
+                local method = getnamecallmethod()
+                if method == "Kick" and self == localPlayer then
+                    return nil
+                end
+                --[[UNMEASURED: replace patterns with real remote paths from ReplicatedStorage.Remotes.
+                    Look for children named "AntiCheat", "Validate", "Heartbeat", "Integrity", "Report".]]
+                if method == "FireServer" and typeof(self) == "Instance" and self:IsA("RemoteEvent") then
+                    local fullName = self:GetFullName()
+                    if fullName:find("AntiCheat") or fullName:find("Validate") or fullName:find("Integrity") then
+                        return nil
+                    end
+                end
+                if (method == "GetAsync" or method == "PostAsync" or method == "RequestAsync")
+                    and typeof(self) == "Instance" and self:IsA("HttpService") then
+                    local args = { ... }
+                    local url = type(args[1]) == "string" and args[1]
+                              or type(args[1]) == "table" and args[1].Url
+                    if type(url) == "string" then
+                        local lower = url:lower()
+                        if lower:find("analytics") or lower:find("telemetry") then
+                            return "{}"
+                        end
+                    end
+                end
+                return oldNamecall(self, ...)
+            end
+            oldNamecall = hookmetamethod(game, "__namecall",
+                newcclosure and newcclosure(wrappedNamecall) or wrappedNamecall)
+            AcCleanups[#AcCleanups + 1] = function()
+                pcall(hookmetamethod, game, "__namecall", oldNamecall)
+            end
+        end
+
+        -- 2. Kill AC listener connections on ScriptContext.Error and LogService.MessageOut
+        local function KillConnections(signal)
+            local ok, conns = pcall(getconnections, signal)
+            if not ok or type(conns) ~= "table" then return end
+            for _, conn in ipairs(conns) do
+                if conn.Function and not isexecutorclosure(conn.Function) then
+                    pcall(function() conn:Disable() end)
+                end
+            end
+        end
+        local function SweepConnections()
+            KillConnections(AcScriptContext.Error)
+            KillConnections(AcLogService.MessageOut)
+            --[[UNMEASURED: if the game binds BindableEvents for AC communication, add them here.]]
+        end
+        SweepConnections()
+        local sweepConn = AcRunService.Heartbeat:Connect(function()
+            if math.random() > 0.016 then return end
+            SweepConnections()
+        end)
+        AcCleanups[#AcCleanups + 1] = function() sweepConn:Disconnect() end
+
+        -- 3. Hook AC entry points in Controllers
+        --[[UNMEASURED: search PlayerScripts.Controllers for modules whose name contains
+            "AntiCheat", "Integrity", "Validate", or "Security". Hook their validation functions.]]
+        if hookfunction then
+            pcall(function()
+                local scripts = localPlayer:FindFirstChild("PlayerScripts")
+                local controllers = scripts and scripts:FindFirstChild("Controllers")
+                if not controllers then return end
+                for _, child in ipairs(controllers:GetChildren()) do
+                    if child:IsA("ModuleScript") and child.Name:find("AntiCheat") then
+                        local ok, mod = pcall(require, child)
+                        if ok and type(mod) == "table" then
+                            for key, fn in pairs(mod) do
+                                if type(fn) == "function"
+                                    and (key:find("Validate") or key:find("Check")
+                                        or key:find("Heartbeat") or key:find("Report")) then
+                                    pcall(function()
+                                        hookfunction(fn, newcclosure and newcclosure(function(...)
+                                            return true
+                                        end) or function(...) return true end)
+                                    end)
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+
+        -- 4. __index guard: hides executor globals from AC probes on the game metatable
+        if hookmetamethod then
+            local gameMeta = getrawmetatable(game)
+            if gameMeta then
+                local oldIndex = gameMeta.__index
+                hookmetamethod(game, "__index", newcclosure and newcclosure(function(self, key)
+                    if checkcaller and checkcaller() then
+                        return oldIndex(self, key)
+                    end
+                    --[[UNMEASURED: add property names the AC probes for, e.g. executor-specific services.]]
+                    return oldIndex(self, key)
+                end) or oldIndex)
+                AcCleanups[#AcCleanups + 1] = function()
+                    pcall(hookmetamethod, game, "__index", oldIndex)
+                end
+            end
+        end
+    end
+end
+
 local Repo = "https://raw.githubusercontent.com/mstudio45/LinoriaLib/" .. Config.Commit .. "/"
 
 local function Import(Path)
@@ -127,6 +262,12 @@ local LocalPlayer = Players.LocalPlayer
 
 local Library = Import("Library.lua")
 Env.AntiwareLibrary = Library
+
+Library:OnUnload(function()
+    for i = #AcCleanups, 1, -1 do
+        pcall(AcCleanups[i])
+    end
+end)
 
 local Options = Library.Options
 local Toggles = Library.Toggles
