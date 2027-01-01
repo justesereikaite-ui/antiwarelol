@@ -39,6 +39,20 @@ local SkinSearch = {
     RetryDelay = 2,
 }
 
+-- Names and packet layout come from the RIVALS script the user supplied (void_deobf.lua), not from a build
+-- measured here. Every one of them is checked before use, and the feature switches itself off on a mismatch.
+local RivalsAim = {
+    Controllers = "Controllers",
+    Fighter = "FighterController",
+    Spectate = "SpectateController",
+    Head = "HitboxHead",
+    GunType = "Gun",
+    ViewModels = "ViewModels",
+    -- GetCameraData returns a table with one-byte string keys.
+    Packet = { Camera = "\0", Muzzle = "\1", HitPart = "\2", HitOffset = "\3" },
+    SyncInterval = 0.2,
+}
+
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
@@ -122,6 +136,427 @@ local Tabs = {
     Settings = Window:AddTab("Settings"),
 }
 
+--// Main tab \\--
+local function AddAimOptions(Box, Prefix)
+    Box:AddToggle(Prefix .. "TeamCheck", {
+        Text = "Team check",
+        Tooltip = "Never targets teammates",
+        Default = true,
+    })
+    Box:AddToggle(Prefix .. "VisibleCheck", {
+        Text = "Visible check",
+        Tooltip = "Only targets enemies that are not behind a wall",
+        Default = true,
+    })
+    Box:AddSlider(Prefix .. "Radius", {
+        Text = "FOV radius",
+        Default = 240,
+        Min = 10,
+        Max = 1000,
+        Rounding = 0,
+    })
+    Box:AddToggle(Prefix .. "ShowFov", { Text = "Show FOV", Default = true })
+
+    local CircleOptions = Box:AddDependencyBox()
+    CircleOptions:AddLabel("FOV color"):AddColorPicker(Prefix .. "FovColor", {
+        Title = "FOV color",
+        Default = Color3.new(1, 1, 1),
+    })
+    CircleOptions:AddToggle(Prefix .. "FillFov", { Text = "Fill FOV", Default = false })
+    CircleOptions:AddLabel("Fill color"):AddColorPicker(Prefix .. "FillColor", {
+        Title = "Fill color",
+        Default = Color3.new(1, 1, 1),
+        Transparency = 0.8,
+    })
+    CircleOptions:SetupDependencies({ { Toggles[Prefix .. "ShowFov"], true } })
+end
+
+local SilentBox = Tabs.Main:AddLeftGroupbox("Silent aim")
+SilentBox:AddToggle("SilentEnabled", {
+    Text = "Silent aim",
+    Tooltip = "Shots go to the enemy's head inside the FOV, the camera does not move",
+    Default = false,
+})
+local SilentOptions = SilentBox:AddDependencyBox()
+AddAimOptions(SilentOptions, "Silent")
+SilentOptions:SetupDependencies({ { Toggles.SilentEnabled, true } })
+
+local AimbotBox = Tabs.Main:AddLeftGroupbox("Aimbot")
+AimbotBox:AddToggle("AimbotEnabled", {
+    Text = "Aimbot",
+    Tooltip = "Turns the camera to the enemy's head inside the FOV",
+    Default = false,
+})
+local AimbotOptions = AimbotBox:AddDependencyBox()
+AddAimOptions(AimbotOptions, "Aimbot")
+AimbotOptions:AddSlider("AimbotSmoothing", {
+    Text = "Smoothing",
+    Tooltip = "0 snaps to the enemy instantly",
+    Default = 80,
+    Min = 0,
+    Max = 500,
+    Rounding = 0,
+    Suffix = " ms",
+})
+AimbotOptions:SetupDependencies({ { Toggles.AimbotEnabled, true } })
+
+--// Gui helpers \\--
+local function ParentGui(Gui)
+    if not pcall(function()
+        Gui.Parent = gethui and gethui() or CoreGui
+    end) then
+        Gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+    end
+end
+
+--// Game modules \\--
+-- Game modules refuse to load for scripts that run with a higher identity than the game's own.
+local function RequireGameModule(Module)
+    local OldIdentity = getthreadidentity and setthreadidentity and getthreadidentity()
+    if OldIdentity then
+        setthreadidentity(2)
+    end
+    local Loaded, Result = pcall(require, Module)
+    if OldIdentity then
+        setthreadidentity(OldIdentity)
+    end
+
+    if not Loaded then
+        error(("%s could not be read: %s"):format(Module.Name, tostring(Result)), 0)
+    end
+    return Result
+end
+
+local ControllerCache = {}
+
+local function GetController(Name)
+    if not ControllerCache[Name] then
+        local Scripts = LocalPlayer:FindFirstChild("PlayerScripts")
+        local Folder = Scripts and Scripts:FindFirstChild(RivalsAim.Controllers)
+        local Module = Folder and Folder:FindFirstChild(Name)
+        if not Module then
+            error(Name .. " was not found. Is this RIVALS?", 0)
+        end
+
+        local Controller = RequireGameModule(Module)
+        if type(Controller) ~= "table" then
+            error(Name .. " has an unknown layout", 0)
+        end
+        ControllerCache[Name] = Controller
+    end
+    return ControllerCache[Name]
+end
+
+--// Targets \\--
+-- Returns the list of players in the current duel, or nil outside a duel. The second value tells whether the
+-- game's duel data could be read at all.
+local function GetDuelMembers()
+    local Loaded, Controller = pcall(GetController, RivalsAim.Spectate)
+    if not Loaded then
+        return nil, false
+    end
+
+    local Duel = Controller.CurrentDuelSubject
+    local Members = type(Duel) == "table" and Duel._duelers_by_player
+    return type(Members) == "table" and Members or nil, true
+end
+
+local function GetRelation(Player, Members, DuelReadable)
+    if Members then
+        local Member = Members[Player]
+        if type(Member) ~= "table" then
+            return nil
+        end
+        return Member._is_ally and "Teammate" or "Enemy"
+    end
+
+    if Player.Team and LocalPlayer.Team and not Player.Neutral and not LocalPlayer.Neutral then
+        return Player.Team == LocalPlayer.Team and "Teammate" or "Enemy"
+    end
+    return DuelReadable and "Enemy" or "Unknown"
+end
+
+local function GetLivingCharacter(Player)
+    local Character = Player.Character
+    local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+    if Humanoid and Humanoid.Health > 0 and Character:FindFirstChild("HumanoidRootPart") then
+        return Character
+    end
+    return nil
+end
+
+local function CreateSightParams()
+    local Params = RaycastParams.new()
+    Params.FilterType = Enum.RaycastFilterType.Exclude
+
+    local Ignored = { LocalPlayer.Character, workspace.CurrentCamera }
+    local ViewModels = workspace:FindFirstChild(RivalsAim.ViewModels)
+    if ViewModels then
+        table.insert(Ignored, ViewModels)
+    end
+    Params.FilterDescendantsInstances = Ignored
+    return Params
+end
+
+local function CanSee(Origin, Part, Character, Params)
+    local Hit = workspace:Raycast(Origin, Part.Position - Origin, Params)
+    return Hit == nil or Hit.Instance:IsDescendantOf(Character)
+end
+
+-- The closest head to the crosshair inside the FOV circle that can be seen from every given origin.
+local function FindTarget(Prefix, Origins)
+    local Camera = workspace.CurrentCamera
+    if not GetLivingCharacter(LocalPlayer) then
+        return nil
+    end
+
+    local Members, DuelReadable = GetDuelMembers()
+    local Params = CreateSightParams()
+    local Center = Camera.ViewportSize / 2
+    local Best, BestDistance = nil, Options[Prefix .. "Radius"].Value
+
+    for _, Player in Players:GetPlayers() do
+        local Relation = Player ~= LocalPlayer and GetRelation(Player, Members, DuelReadable)
+        if not Relation or (Toggles[Prefix .. "TeamCheck"].Value and Relation ~= "Enemy") then
+            continue
+        end
+
+        local Character = GetLivingCharacter(Player)
+        local Head = Character and (Character:FindFirstChild(RivalsAim.Head) or Character:FindFirstChild("Head"))
+        if not Head then
+            continue
+        end
+
+        local Point = Camera:WorldToViewportPoint(Head.Position)
+        local Distance = (Vector2.new(Point.X, Point.Y) - Center).Magnitude
+        if Point.Z <= 0 or not (Distance <= BestDistance) then
+            continue
+        end
+
+        local Visible = true
+        if Toggles[Prefix .. "VisibleCheck"].Value then
+            for _, Origin in Origins do
+                Visible = Visible and CanSee(Origin, Head, Character, Params)
+            end
+        end
+        if Visible then
+            Best, BestDistance = Head, Distance
+        end
+    end
+
+    return Best
+end
+
+--// Silent aim \\--
+local SilentFighter, SilentWrapper, SilentPrior
+local SilentProblem
+local LastSilentSync = 0
+
+local function ReadPackedPosition(Packed)
+    if type(Packed) ~= "table" then
+        error("the camera data has an unknown layout", 0)
+    end
+
+    local Values = {}
+    for Index = 0, 5 do
+        local Value = Packed[string.char(Index)]
+        if type(Value) ~= "number" or Value ~= Value or math.abs(Value) == math.huge then
+            error("the camera data has an unknown layout", 0)
+        end
+        Values[Index] = Value
+    end
+    return Vector3.new(Values[0], Values[1], Values[2])
+end
+
+local function PackFrame(Frame)
+    local Pitch, Yaw, Roll = Frame:ToOrientation()
+    return {
+        ["\0"] = Frame.Position.X,
+        ["\1"] = Frame.Position.Y,
+        ["\2"] = Frame.Position.Z,
+        ["\3"] = Pitch,
+        ["\4"] = Yaw,
+        ["\5"] = Roll,
+    }
+end
+
+local function RedirectCameraData(Data)
+    if type(Data) ~= "table" then
+        error("the camera data has an unknown layout", 0)
+    end
+
+    local Keys = RivalsAim.Packet
+    local CameraOrigin = ReadPackedPosition(Data[Keys.Camera])
+    local MuzzleOrigin = ReadPackedPosition(Data[Keys.Muzzle])
+    local Head = FindTarget("Silent", { CameraOrigin, MuzzleOrigin })
+    if not Head then
+        return Data
+    end
+
+    local Redirected = table.clone(Data)
+    Redirected[Keys.Camera] = PackFrame(CFrame.lookAt(CameraOrigin, Head.Position))
+    Redirected[Keys.Muzzle] = PackFrame(CFrame.lookAt(MuzzleOrigin, Head.Position))
+    Redirected[Keys.HitPart] = Head
+    Redirected[Keys.HitOffset] = PackFrame(CFrame.new())
+    return Redirected
+end
+
+local function StopSilentAim()
+    if SilentFighter and rawget(SilentFighter, "GetCameraData") == SilentWrapper then
+        rawset(SilentFighter, "GetCameraData", SilentPrior)
+    end
+    SilentFighter, SilentWrapper, SilentPrior = nil, nil, nil
+end
+
+local function IsHoldingGun(Fighter)
+    local Item = Fighter.EquippedItem
+    return type(Item) == "table" and type(Item.Info) == "table" and Item.Info.Type == RivalsAim.GunType
+end
+
+-- The game creates a new fighter after a respawn, so this runs again and again while silent aim is on.
+local function SyncSilentAim()
+    local Fighter = GetController(RivalsAim.Fighter).LocalFighter
+    if Fighter == SilentFighter then
+        if Fighter and rawget(Fighter, "GetCameraData") ~= SilentWrapper then
+            error("another script replaced the same function", 0)
+        end
+        return
+    end
+
+    StopSilentAim()
+    if type(Fighter) ~= "table" then
+        return
+    end
+
+    local Original = Fighter.GetCameraData
+    if type(Original) ~= "function" then
+        error("GetCameraData was not found", 0)
+    end
+
+    local function Wrapper(self, ...)
+        local Results = table.pack(Original(self, ...))
+        if Toggles.SilentEnabled.Value and not SilentProblem and not Library.Unloaded
+            and self == Fighter and select("#", ...) == 0 and IsHoldingGun(Fighter) then
+            local Worked, Redirected = pcall(RedirectCameraData, Results[1])
+            if Worked then
+                Results[1] = Redirected
+            else
+                -- The game is calling here, so the switch is turned off later from this script's own loop.
+                SilentProblem = Redirected
+            end
+        end
+        return table.unpack(Results, 1, Results.n)
+    end
+
+    SilentFighter, SilentWrapper, SilentPrior = Fighter, Wrapper, rawget(Fighter, "GetCameraData")
+    rawset(Fighter, "GetCameraData", Wrapper)
+end
+
+local function UpdateSilentAim()
+    if not Toggles.SilentEnabled.Value then
+        return
+    end
+
+    if not SilentProblem and os.clock() - LastSilentSync >= RivalsAim.SyncInterval then
+        LastSilentSync = os.clock()
+        local Synced, Problem = pcall(SyncSilentAim)
+        if not Synced then
+            SilentProblem = Problem
+        end
+    end
+
+    if SilentProblem then
+        Library:Notify("Silent aim is off: " .. tostring(SilentProblem), 8)
+        Toggles.SilentEnabled:SetValue(false)
+    end
+end
+
+Toggles.SilentEnabled:OnChanged(function()
+    SilentProblem = nil
+    LastSilentSync = 0
+    if not Toggles.SilentEnabled.Value then
+        StopSilentAim()
+    end
+end)
+
+--// Aimbot \\--
+local function SmoothingAlpha(DeltaTime, Milliseconds)
+    if Milliseconds <= 0 then
+        return 1
+    end
+    return 1 - math.exp(-DeltaTime / (Milliseconds / 1000))
+end
+
+local function UpdateAimbot(Camera, DeltaTime)
+    if not Toggles.AimbotEnabled.Value then
+        return
+    end
+
+    local Head = FindTarget("Aimbot", { Camera.CFrame.Position })
+    if Head then
+        local Goal = CFrame.lookAt(Camera.CFrame.Position, Head.Position)
+        Camera.CFrame = Camera.CFrame:Lerp(Goal, SmoothingAlpha(DeltaTime, Options.AimbotSmoothing.Value))
+    end
+end
+
+--// FOV circles \\--
+-- DeviceSafeInsets gives the overlay the same origin as Camera:WorldToViewportPoint.
+local FovGui = Instance.new("ScreenGui")
+FovGui.Name = "FovCircles"
+FovGui.ResetOnSpawn = false
+FovGui.DisplayOrder = 1
+FovGui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+ParentGui(FovGui)
+
+local function CreateCircle()
+    local Circle = Instance.new("Frame")
+    Circle.AnchorPoint = Vector2.new(0.5, 0.5)
+    Circle.Position = UDim2.fromScale(0.5, 0.5)
+    Circle.BorderSizePixel = 0
+    Circle.Visible = false
+    Circle.Parent = FovGui
+
+    local Corner = Instance.new("UICorner")
+    Corner.CornerRadius = UDim.new(1, 0)
+    Corner.Parent = Circle
+
+    local Outline = Instance.new("UIStroke")
+    Outline.Thickness = 1
+    Outline.Parent = Circle
+
+    return { Frame = Circle, Outline = Outline }
+end
+
+local Circles = { Silent = CreateCircle(), Aimbot = CreateCircle() }
+
+local function UpdateCircles()
+    for Prefix, Circle in Circles do
+        Circle.Frame.Visible = Toggles[Prefix .. "Enabled"].Value and Toggles[Prefix .. "ShowFov"].Value
+        if Circle.Frame.Visible then
+            local Diameter = Options[Prefix .. "Radius"].Value * 2
+            local Fill = Options[Prefix .. "FillColor"]
+            Circle.Frame.Size = UDim2.fromOffset(Diameter, Diameter)
+            Circle.Frame.BackgroundColor3 = Fill.Value
+            Circle.Frame.BackgroundTransparency = Toggles[Prefix .. "FillFov"].Value and Fill.Transparency or 1
+            Circle.Outline.Color = Options[Prefix .. "FovColor"].Value
+        end
+    end
+end
+
+-- Runs right after the game's camera script, so the aimbot has the last word on the camera.
+local AimBinding = Config.Title .. "Aim"
+RunService:BindToRenderStep(AimBinding, Enum.RenderPriority.Camera.Value + 1, function(DeltaTime)
+    UpdateSilentAim()
+    UpdateAimbot(workspace.CurrentCamera, DeltaTime)
+    UpdateCircles()
+end)
+
+Library:OnUnload(function()
+    RunService:UnbindFromRenderStep(AimBinding)
+    StopSilentAim()
+    FovGui:Destroy()
+end)
+
 --// Visuals tab \\--
 local HandsBox = Tabs.Visuals:AddLeftGroupbox("Hands")
 
@@ -131,18 +566,16 @@ HandsBox:AddToggle("HandsEnabled", {
     Default = false,
 })
 
-local GunBox = Tabs.Visuals:AddLeftGroupbox("Gun look")
+local GunBox = Tabs.Visuals:AddLeftGroupbox("Gun type")
 
 GunBox:AddToggle("GunStyleEnabled", {
-    Text = "Custom gun look",
+    Text = "Gun type",
     Tooltip = "Changes the gun in your hands, works with any skin",
     Default = false,
-}):AddColorPicker("GunColor", {
-    Title = "Gun color",
-    Default = Color3.fromRGB(170, 0, 255),
 })
 
-GunBox:AddDropdown("GunMaterial", {
+local GunOptions = GunBox:AddDependencyBox()
+GunOptions:AddDropdown("GunMaterial", {
     Text = "Type",
     Values = {
         "ForceField", "Neon", "Glass", "SmoothPlastic", "Plastic", "Metal", "CorrodedMetal", "DiamondPlate", "Foil",
@@ -150,8 +583,21 @@ GunBox:AddDropdown("GunMaterial", {
     },
     Default = 1,
 })
+GunOptions:AddLabel("Color"):AddColorPicker("GunColor", {
+    Title = "Gun color",
+    Default = Color3.fromRGB(170, 0, 255),
+})
+GunOptions:SetupDependencies({ { Toggles.GunStyleEnabled, true } })
 
-local SkinBox = Tabs.Visuals:AddRightGroupbox("Skins")
+local SkinBox = Tabs.Visuals:AddLeftGroupbox("Skin changer")
+
+SkinBox:AddToggle("SkinsEnabled", {
+    Text = "Skin changer",
+    Tooltip = "All skins for every gun, only you can see them",
+    Default = false,
+})
+
+local SkinOptions = SkinBox:AddDependencyBox()
 
 --// Arm finder \\--
 local ArmParts = {}
@@ -671,23 +1117,6 @@ local function BuildModelIndex()
     end
 end
 
--- Game modules refuse to load for scripts that run with a higher identity than the game's own.
-local function RequireGameModule(Module)
-    local OldIdentity = getthreadidentity and setthreadidentity and getthreadidentity()
-    if OldIdentity then
-        setthreadidentity(2)
-    end
-    local Loaded, Result = pcall(require, Module)
-    if OldIdentity then
-        setthreadidentity(OldIdentity)
-    end
-
-    if not Loaded then
-        error(("%s could not be read: %s"):format(Module.Name, tostring(Result)), 0)
-    end
-    return Result
-end
-
 -- Finds which field holds the cosmetic type and which one holds the weapon name.
 local function DetectSkinFields(Entries)
     local TypeCounts = {}
@@ -896,13 +1325,13 @@ local function ReplaceTemplate(Template, SkinTemplate)
     Copy:Destroy()
 end
 
-local function ApplySkin(Weapon, Skin)
-    for _, Template in ModelIndex[Weapon] do
+local function ApplySelectedSkin(Weapon)
+    for _, Template in ModelIndex[Weapon] or {} do
         RestoreTemplate(Template)
     end
-    SelectedSkins[Weapon] = Skin
 
-    if Skin then
+    local Skin = SelectedSkins[Weapon]
+    if Skin and Toggles.SkinsEnabled.Value then
         for _, Pair in PairTemplates(Weapon, Skin) do
             ReplaceTemplate(Pair.Weapon, Pair.Skin)
         end
@@ -914,54 +1343,64 @@ local function SaveSkins()
         if not isfolder(Config.Folder) then
             makefolder(Config.Folder)
         end
-        writefile(SkinFile, HttpService:JSONEncode(SelectedSkins))
+        writefile(SkinFile, HttpService:JSONEncode({ Enabled = Toggles.SkinsEnabled.Value, Skins = SelectedSkins }))
     end
 end
 
-local function LoadSavedSkins()
+local function LoadSkins()
     if not HasFileSystem or not isfile(SkinFile) then
-        return {}
+        return false
     end
+
     local Decoded, Saved = pcall(HttpService.JSONDecode, HttpService, readfile(SkinFile))
-    return Decoded and type(Saved) == "table" and Saved or {}
+    if not Decoded or type(Saved) ~= "table" then
+        return false
+    end
+
+    -- Earlier versions saved only the skins, and always applied them.
+    for Weapon, Skin in type(Saved.Skins) == "table" and Saved.Skins or Saved do
+        if type(Weapon) == "string" and type(Skin) == "string" then
+            SelectedSkins[Weapon] = Skin
+        end
+    end
+    return type(Saved.Skins) ~= "table" or Saved.Enabled == true
 end
 
-local function ApplySavedSkins()
-    local Saved = LoadSavedSkins()
-    if not next(Saved) then
+local function ApplyAllSkins()
+    if not next(SelectedSkins) then
         return
     end
 
     -- Right after joining a match the game may still be loading its modules and models.
     local Problem
     for _ = 1, SkinSearch.Retries do
-        if Library.Unloaded then
-            return
-        end
-        local Built, Result = pcall(function()
-            if not Catalog then
-                BuildCatalog()
-            end
-        end)
-        if Built then
+        if Catalog or Library.Unloaded or not Toggles.SkinsEnabled.Value then
             break
         end
-        Problem = Result
-        task.wait(SkinSearch.RetryDelay)
+        local Built, Result = pcall(BuildCatalog)
+        if not Built then
+            Problem = Result
+            task.wait(SkinSearch.RetryDelay)
+        end
     end
-    if not Catalog then
+    if Library.Unloaded or not Toggles.SkinsEnabled.Value then
+        return
+    elseif not Catalog then
         Library:Notify("Saved skins were not applied: " .. tostring(Problem), 8)
         return
     end
 
-    local Count = 0
-    for Weapon, Skin in Saved do
-        if not SelectedSkins[Weapon] and Catalog.Skins[Weapon] and table.find(Catalog.Skins[Weapon], Skin) then
-            ApplySkin(Weapon, Skin)
-            Count += 1
+    for Weapon, Skin in SelectedSkins do
+        if Catalog.Skins[Weapon] and table.find(Catalog.Skins[Weapon], Skin) then
+            ApplySelectedSkin(Weapon)
         end
     end
-    Library:Notify(("Applied %d saved skins"):format(Count), 4)
+end
+
+local function RestoreAllSkins()
+    for Template in ReplacedTemplates do
+        RestoreTemplate(Template)
+    end
 end
 
 --// Skin panel \\--
@@ -975,14 +1414,6 @@ local PanelColors = {
     Text = Color3.new(1, 1, 1),
     Muted = Color3.fromRGB(150, 150, 150),
 }
-
-local function ParentGui(Gui)
-    if not pcall(function()
-        Gui.Parent = gethui and gethui() or CoreGui
-    end) then
-        Gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
-    end
-end
 
 local function CreateElement(ClassName, Properties, Radius)
     local Element = Instance.new(ClassName)
@@ -1186,11 +1617,12 @@ local function SelectWeapon(Weapon)
     FillList(Panel.SkinList, 2, Names, function(Skin)
         return Weapon, Skin
     end, SelectSkin)
-    SelectSkin(SelectedSkins[Weapon] or DefaultSkin)
+    SelectSkin(table.find(Names, SelectedSkins[Weapon]) and SelectedSkins[Weapon] or DefaultSkin)
 end
 
 local function ConfirmSkin()
-    ApplySkin(Panel.Weapon, Panel.Skin ~= DefaultSkin and Panel.Skin or nil)
+    SelectedSkins[Panel.Weapon] = Panel.Skin ~= DefaultSkin and Panel.Skin or nil
+    ApplySelectedSkin(Panel.Weapon)
     SaveSkins()
     RefreshPanel()
     Panel.Status.Text = ("%s set. Shows when the game loads the weapon again"):format(Panel.Skin)
@@ -1311,16 +1743,25 @@ local function OpenPanel()
     end
 end
 
-SkinBox:AddButton({
-    Text = "Open skin changer",
-    Tooltip = "All skins for every gun, only you can see them",
+SkinOptions:AddButton({
+    Text = "Open panel",
     Func = OpenPanel,
 })
+SkinOptions:SetupDependencies({ { Toggles.SkinsEnabled, true } })
+
+local SkinsWereEnabled = LoadSkins()
+
+Toggles.SkinsEnabled:OnChanged(function()
+    SaveSkins()
+    if Toggles.SkinsEnabled.Value then
+        task.spawn(ApplyAllSkins)
+    else
+        RestoreAllSkins()
+    end
+end)
 
 Library:OnUnload(function()
-    for Template in ReplacedTemplates do
-        RestoreTemplate(Template)
-    end
+    RestoreAllSkins()
     if Panel then
         Panel.Gui:Destroy()
     end
@@ -1377,8 +1818,42 @@ local function DescribeCosmetics()
     return table.concat(Lines, "\n")
 end
 
+local function DescribeFighters()
+    local Lines = {}
+    for _, Name in { RivalsAim.Fighter, RivalsAim.Spectate } do
+        local Loaded, Result = pcall(GetController, Name)
+        table.insert(Lines, ("%s: %s"):format(Name, Loaded and "found" or tostring(Result)))
+    end
+
+    local Fighters = ControllerCache[RivalsAim.Fighter]
+    local Fighter = Fighters and Fighters.LocalFighter
+    if type(Fighter) == "table" then
+        local Item = Fighter.EquippedItem
+        local Info = type(Item) == "table" and Item.Info
+        table.insert(Lines, ("LocalFighter: GetCameraData is a %s, item type %s"):format(
+            type(Fighter.GetCameraData), type(Info) == "table" and tostring(Info.Type) or "unknown"))
+    else
+        table.insert(Lines, "LocalFighter: " .. type(Fighter))
+    end
+
+    local Members, DuelReadable = GetDuelMembers()
+    local Counts = {}
+    for _, Player in Players:GetPlayers() do
+        local Relation = Player ~= LocalPlayer and (GetRelation(Player, Members, DuelReadable) or "Not in duel")
+        if Relation then
+            Counts[Relation] = (Counts[Relation] or 0) + 1
+        end
+    end
+    table.insert(Lines, Members and "Duel: found" or "Duel: none")
+    for Relation, Count in Counts do
+        table.insert(Lines, ("  %s: %d"):format(Relation, Count))
+    end
+
+    return table.concat(Lines, "\n")
+end
+
 local function CopyDebugInfo()
-    local Report = DescribeCosmetics() .. "\n\n" .. DescribeNearbyParts()
+    local Report = DescribeFighters() .. "\n\n" .. DescribeCosmetics() .. "\n\n" .. DescribeNearbyParts()
     local Saved = {}
     if setclipboard then
         setclipboard(Report)
@@ -1553,4 +2028,6 @@ end
 local OpenHint = Library.IsMobile and "tap Toggle UI to open or close" or ("menu key: " .. Options.MenuKeybind.Value)
 Library:Notify(("%s loaded, %s"):format(Config.Title, OpenHint), 5)
 
-task.spawn(ApplySavedSkins)
+if SkinsWereEnabled then
+    Toggles.SkinsEnabled:SetValue(true)
+end
