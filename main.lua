@@ -77,7 +77,7 @@ local TriggerSearch = {
     -- A way of shooting that does no damage for this long on target is swapped for the next one.
     TryTime = 1.5,
     DamageDelay = 1,
-    MaxSkippedParts = 6,
+    MaxSkippedParts = 12,
     StartInput = "StartShooting",
     StopInput = "FinishShooting",
     ShotWords = { "shoot", "fire", "firing", "attack" },
@@ -172,6 +172,7 @@ local Tabs = {
 
 --// Main tab \\--
 local TriggerStatus
+local AimbotStatus
 do
     local function AddAimOptions(Box, Prefix)
         Box:AddToggle(Prefix .. "TeamCheck", {
@@ -231,6 +232,7 @@ do
         Default = false,
     })
     local AimbotOptions = AimbotBox:AddDependencyBox()
+    AimbotStatus = AimbotOptions:AddLabel("Ready", true)
     AddAimOptions(AimbotOptions, "Aimbot")
     AimbotOptions:AddSlider("AimbotSmoothness", {
         Text = "Smoothing",
@@ -324,6 +326,7 @@ end
 
 --// Targets \\--
 local GetDuelMembers, GetRelation, GetLivingCharacter, CreateSightParams, FindTarget
+local IsSeeThrough
 do
     -- Returns the list of players in the current duel, or nil outside a duel. The second value tells whether the
     -- game's duel data could be read at all.
@@ -375,22 +378,41 @@ do
         return Params
     end
 
-    local function CanSee(Origin, Part, Character, Params)
-        local Hit = workspace:Raycast(Origin, Part.Position - Origin, Params)
-        return Hit == nil or Hit.Instance:IsDescendantOf(Character)
+    -- Maps are full of invisible zones without collision. Bullets and eyes go through them.
+    function IsSeeThrough(Part)
+        return Part.Transparency >= 0.95 and not Part.CanCollide
     end
 
-    -- The closest head to the crosshair inside the FOV circle that can be seen from every given origin.
+    local MaxSeeThroughParts = 8
+
+    local function CanSee(Origin, Part, Character, Params)
+        local Ignored = Params.FilterDescendantsInstances
+        for _ = 1, MaxSeeThroughParts do
+            local Hit = workspace:Raycast(Origin, Part.Position - Origin, Params)
+            if not Hit or Hit.Instance:IsDescendantOf(Character) then
+                return true
+            elseif not IsSeeThrough(Hit.Instance) then
+                return false
+            end
+            table.insert(Ignored, Hit.Instance)
+            Params.FilterDescendantsInstances = Ignored
+        end
+        return false
+    end
+
+    -- The closest head to the crosshair inside the FOV circle that can be seen from every given origin. The second
+    -- value is the player it belongs to, or the reason why there is no target.
     function FindTarget(Prefix, Origins)
         local Camera = workspace.CurrentCamera
         if not GetLivingCharacter(LocalPlayer) then
-            return nil
+            return nil, "Waiting for your character"
         end
 
         local Members, DuelReadable = GetDuelMembers()
         local Params = CreateSightParams()
         local Center = Camera.ViewportSize / 2
-        local Best, BestDistance = nil, Options[Prefix .. "Radius"].Value
+        local Best, BestPlayer, BestDistance = nil, nil, Options[Prefix .. "Radius"].Value
+        local FoundEnemy, FoundInside = false, false
 
         for _, Player in Players:GetPlayers() do
             local Relation = Player ~= LocalPlayer and GetRelation(Player, Members, DuelReadable)
@@ -404,12 +426,14 @@ do
                 continue
             end
 
+            FoundEnemy = true
             local Point = Camera:WorldToViewportPoint(Head.Position)
             local Distance = (Vector2.new(Point.X, Point.Y) - Center).Magnitude
             if Point.Z <= 0 or not (Distance <= BestDistance) then
                 continue
             end
 
+            FoundInside = true
             local Visible = true
             if Toggles[Prefix .. "VisibleCheck"].Value then
                 for _, Origin in Origins do
@@ -417,11 +441,12 @@ do
                 end
             end
             if Visible then
-                Best, BestDistance = Head, Distance
+                Best, BestPlayer, BestDistance = Head, Player, Distance
             end
         end
 
-        return Best
+        return Best, BestPlayer or (FoundInside and "Enemy is behind a wall")
+            or (FoundEnemy and "No enemy inside the FOV") or "No living enemy found"
     end
 end
 
@@ -561,7 +586,7 @@ do
 end
 
 --// Aimbot \\--
-local UpdateAimbot
+local UpdateAimbot, KeepAim, ReleaseAim, DescribeAimbot
 do
     -- At 100% the camera covers about two thirds of the way to the enemy in this many seconds.
     local SlowestSmoothing = 0.5
@@ -573,16 +598,129 @@ do
         return 1 - math.exp(-DeltaTime / (SlowestSmoothing * Percent / 100))
     end
 
-    function UpdateAimbot(Camera, DeltaTime)
-        if not Toggles.AimbotEnabled.Value then
+    -- Games often keep their own camera angles and write them over ours every frame. So the aim has its own
+    -- angles here (radians, yaw 0 looks along -Z), follows the player's input, and is written again each time
+    -- the game changes the camera.
+    local Aim
+    local AimCamera, AimConnection
+    local AimStatusText = "Ready"
+    local GameKeepsOwnAngles
+    local SameAngle = 0.001
+    local MaxPitch = math.rad(89)
+    local MaxRewrites = 4
+
+    local function SetAimStatus(Text)
+        if AimStatusText ~= Text then
+            AimStatusText = Text
+            AimbotStatus:SetText(Text)
+        end
+    end
+
+    local function GetAngles(Direction)
+        local Unit = Direction.Unit
+        return math.atan2(-Unit.X, -Unit.Z), math.asin(math.clamp(Unit.Y, -1, 1))
+    end
+
+    local function WrapAngle(Angle)
+        return (Angle + math.pi) % (2 * math.pi) - math.pi
+    end
+
+    local function GetGap(YawA, PitchA, YawB, PitchB)
+        return math.abs(WrapAngle(YawA - YawB)) + math.abs(PitchA - PitchB)
+    end
+
+    -- Takes over what the player turned since the last time, whether the game went on from our angles or not.
+    local function ReadGameCamera(Camera)
+        local Yaw, Pitch = GetAngles(Camera.CFrame.LookVector)
+        local GapToAim = GetGap(Yaw, Pitch, Aim.Yaw, Aim.Pitch)
+        local GapToGame = GetGap(Yaw, Pitch, Aim.GameYaw, Aim.GamePitch)
+        local IsClear = GetGap(Aim.Yaw, Aim.Pitch, Aim.GameYaw, Aim.GamePitch) > SameAngle * 5
+
+        -- Without player input the camera is exactly where one of the two left it. That settles the question.
+        if GapToAim <= SameAngle then
+            if IsClear and Aim.Rewrites == 0 then
+                GameKeepsOwnAngles = false
+            end
+            return
+        elseif IsClear and GapToGame <= SameAngle then
+            GameKeepsOwnAngles = true
+        end
+
+        local KeptOurs = GapToAim <= GapToGame
+        if GameKeepsOwnAngles ~= nil then
+            KeptOurs = not GameKeepsOwnAngles
+        end
+        local FromYaw, FromPitch = Aim.GameYaw, Aim.GamePitch
+        if KeptOurs then
+            FromYaw, FromPitch = Aim.Yaw, Aim.Pitch
+        end
+        Aim.Yaw += WrapAngle(Yaw - FromYaw)
+        Aim.Pitch = math.clamp(Aim.Pitch + Pitch - FromPitch, -MaxPitch, MaxPitch)
+        Aim.GameYaw, Aim.GamePitch = Yaw, Pitch
+    end
+
+    local function WriteCamera(Camera)
+        local Position = Camera.CFrame.Position
+        local Look = Vector3.new(
+            -math.sin(Aim.Yaw) * math.cos(Aim.Pitch), math.sin(Aim.Pitch), -math.cos(Aim.Yaw) * math.cos(Aim.Pitch))
+        Aim.Writing = true
+        Camera.CFrame = CFrame.lookAt(Position, Position + Look)
+        Aim.Writing = false
+    end
+
+    function KeepAim()
+        if not Aim or Aim.Writing or Aim.Rewrites >= MaxRewrites then
             return
         end
 
-        local Head = FindTarget("Aimbot", { Camera.CFrame.Position })
-        if Head then
-            local Goal = CFrame.lookAt(Camera.CFrame.Position, Head.Position)
-            Camera.CFrame = Camera.CFrame:Lerp(Goal, SmoothingAlpha(DeltaTime, Options.AimbotSmoothness.Value))
+        local Yaw, Pitch = GetAngles(AimCamera.CFrame.LookVector)
+        if GetGap(Yaw, Pitch, Aim.Yaw, Aim.Pitch) > SameAngle then
+            Aim.Rewrites += 1
+            ReadGameCamera(AimCamera)
+            WriteCamera(AimCamera)
         end
+    end
+
+    function ReleaseAim()
+        if AimConnection then
+            AimConnection:Disconnect()
+        end
+        Aim, AimCamera, AimConnection = nil, nil, nil
+    end
+
+    function UpdateAimbot(Camera, DeltaTime)
+        if not Toggles.AimbotEnabled.Value then
+            ReleaseAim()
+            return
+        end
+
+        local Head, Result = FindTarget("Aimbot", { Camera.CFrame.Position })
+        if not Head then
+            ReleaseAim()
+            SetAimStatus(Result)
+            return
+        end
+        SetAimStatus("Locked on " .. Result.Name)
+
+        if AimCamera ~= Camera then
+            ReleaseAim()
+            local Yaw, Pitch = GetAngles(Camera.CFrame.LookVector)
+            Aim = { Yaw = Yaw, Pitch = Pitch, GameYaw = Yaw, GamePitch = Pitch, Rewrites = 0, Writing = false }
+            AimCamera = Camera
+            AimConnection = Camera:GetPropertyChangedSignal("CFrame"):Connect(KeepAim)
+        end
+
+        ReadGameCamera(Camera)
+        Aim.Rewrites = 0
+        local GoalYaw, GoalPitch = GetAngles(Head.Position - Camera.CFrame.Position)
+        local Alpha = SmoothingAlpha(DeltaTime, Options.AimbotSmoothness.Value)
+        Aim.Yaw += WrapAngle(GoalYaw - Aim.Yaw) * Alpha
+        Aim.Pitch += (GoalPitch - Aim.Pitch) * Alpha
+        WriteCamera(Camera)
+    end
+
+    function DescribeAimbot()
+        return ("Aimbot: %s, game keeps its own camera angles: %s"):format(AimStatusText, tostring(GameKeepsOwnAngles))
     end
 end
 
@@ -950,7 +1088,7 @@ do
         return nil
     end
 
-    -- What the crosshair is on. Hats and hair do not count, the ray goes on behind them.
+    -- What the crosshair is on. The ray goes on behind hats, hair and invisible zones.
     local function GetCrosshairTarget(Camera)
         local Params = CreateSightParams()
         local Ignored = Params.FilterDescendantsInstances
@@ -962,9 +1100,9 @@ do
             end
 
             local Player, Character = GetPlayerFromPart(Hit.Instance)
-            if not Player then
+            if not Player and not IsSeeThrough(Hit.Instance) then
                 return nil
-            elseif not Hit.Instance:FindFirstAncestorOfClass("Accessory") then
+            elseif Player and not Hit.Instance:FindFirstAncestorOfClass("Accessory") then
                 return Player, Character, Hit.Instance
             end
 
@@ -1106,8 +1244,14 @@ do
         UpdateCircles()
     end)
 
+    -- Once more at the very end of the frame, for camera code that runs later than this script.
+    local FinalAimBinding = Config.Title .. "FinalAim"
+    RunService:BindToRenderStep(FinalAimBinding, Enum.RenderPriority.Last.Value + 2, KeepAim)
+
     Library:OnUnload(function()
         RunService:UnbindFromRenderStep(AimBinding)
+        RunService:UnbindFromRenderStep(FinalAimBinding)
+        ReleaseAim()
         LetGoOfTrigger()
         StopLearning()
         StopSilentAim()
@@ -2881,6 +3025,15 @@ do
         end
 
         table.insert(Lines, ("Hands: %s, mesh problem: %s"):format(tostring(HandsStatusText), tostring(HandMeshProblem)))
+
+        table.insert(Lines, DescribeAimbot())
+        local Scripts = LocalPlayer:FindFirstChild("PlayerScripts")
+        local Folder = Scripts and Scripts:FindFirstChild(RivalsAim.Controllers)
+        local ControllerNames = {}
+        for _, Module in Folder and Folder:GetChildren() or {} do
+            table.insert(ControllerNames, Module.Name)
+        end
+        table.insert(Lines, "Controllers: " .. table.concat(ControllerNames, ", "))
 
         table.insert(Lines, "Triggerbot: " .. TriggerStatusText)
         if type(Fighter) == "table" and type(Fighter.EquippedItem) == "table" then
