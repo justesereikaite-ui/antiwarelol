@@ -9,11 +9,12 @@ local Config = {
     Commit = "a990198f968861412ce79519018ebfa438ea801e",
 }
 
--- Baked by tools/bake_hands.py. Each arm is 1 unit long with the knuckles at Y = -0.5 and the thumb toward -Z.
+-- Baked by tools/bake_hands.py and tools/bake_low_hands.py. Each arm is 1 unit long with the knuckles at Y = -0.5 and the thumb toward -Z.
 local HandAssets = {
-    Url = "https://raw.githubusercontent.com/justesereikaite-ui/antiwarelol/6273c6c1c705746ffda72c025e1528002a37e673/assets/hands/",
+    Url = "https://raw.githubusercontent.com/justesereikaite-ui/antiwarelol/e39453f25049fa2f6f493a4b33626db4cfa5324d/assets/hands/",
     Folder = Config.Folder .. "/hands",
     Texture = "jett_hands.png",
+    LowPoly = "jett_right_low.json",
     Sizes = {
         ["jett_hands.png"] = 899199,
         ["jett_left_grip.mesh"] = 312453,
@@ -566,6 +567,10 @@ HandsBox:AddToggle("HandsEnabled", {
     Default = false,
 })
 
+local HandsInfo = HandsBox:AddDependencyBox()
+local HandsStatus = HandsInfo:AddLabel("Loading...", true)
+HandsInfo:SetupDependencies({ { Toggles.HandsEnabled, true } })
+
 local GunBox = Tabs.Visuals:AddLeftGroupbox("Gun type")
 
 GunBox:AddToggle("GunStyleEnabled", {
@@ -634,8 +639,10 @@ local function GetModel(Part)
     return Part:FindFirstAncestorOfClass("Model") or Part.Parent
 end
 
+-- The game's view model folder wins over anything else nearby, such as a dummy standing next to the player.
 local function FindArms(CameraPosition)
-    local Best, BestDistance = nil, ArmSearch.MaxDistance
+    local ViewModels = workspace:FindFirstChild(RivalsAim.ViewModels)
+    local Best, BestDistance, BestInFolder = nil, math.huge, false
     local Groups = {}
 
     for Part, Side in ArmParts do
@@ -648,8 +655,10 @@ local function FindArms(CameraPosition)
         local Group = Groups[Model] or {}
         Groups[Model] = Group
         Group[Side] = Part
-        if Distance <= BestDistance then
-            Best, BestDistance = Group, Distance
+
+        local InFolder = ViewModels ~= nil and Part:IsDescendantOf(ViewModels)
+        if (InFolder and not BestInFolder) or (InFolder == BestInFolder and Distance < BestDistance) then
+            Best, BestDistance, BestInFolder = Group, Distance, InFolder
         end
     end
 
@@ -754,9 +763,13 @@ local function SetViewUser(Name, Update)
 end
 
 --// Valorant hands \\--
-local HandIds
+local HandModel
+local HandMeshProblem
 local HandParts = {}
 local HiddenArms = {}
+local VisibleArms = setmetatable({}, { __mode = "k" })
+local WedgeThickness = 0.004
+local RebuildTolerance = 0.05
 local HandEnds = setmetatable({}, { __mode = "k" })
 
 local function DownloadHandFile(Name)
@@ -774,7 +787,7 @@ local function DownloadHandFile(Name)
     return getcustomasset(Path)
 end
 
-local function LoadHandAssets()
+local function LoadHandMeshes()
     if not HasFileSystem or not getcustomasset then
         error("this executor has no file functions or getcustomasset", 0)
     end
@@ -799,57 +812,164 @@ local function LoadHandAssets()
         end
     end
 
-    local Failed
+    -- Only a confirmed success counts. Some executors hand out an id that Roblox then never loads.
+    local Confirmed, Problem = 0, nil
     ContentProvider:PreloadAsync(Meshes, function(ContentId, Status)
-        if Status == Enum.AssetFetchStatus.Failure then
-            Failed = ContentId
+        if Status == Enum.AssetFetchStatus.Success then
+            Confirmed += 1
+        else
+            Problem = ("Roblox could not load %s (%s)"):format(tostring(ContentId), Status.Name)
         end
     end)
-    if Failed then
-        error("Roblox could not load " .. tostring(Failed), 0)
+    if Problem or Confirmed == 0 then
+        error(Problem or "Roblox did not confirm the mesh files", 0)
     end
 
-    return Ids
+    return { Kind = "Mesh", Ids = Ids }
 end
 
-local function CreateHand(Side)
-    local Part = Instance.new("Part")
-    Part.Name = "ValorantHand" .. Side
-    Part.Anchored = true
+local function LoadHandTriangles()
+    local Data = HttpService:JSONDecode(game:HttpGet(HandAssets.Url .. HandAssets.LowPoly))
+    if type(Data) ~= "table" or type(Data.Vertices) ~= "table" or type(Data.Triangles) ~= "table"
+        or type(Data.Colors) ~= "table" or #Data.Colors == 0 or #Data.Triangles ~= #Data.Colors * 3 then
+        error("the simple hand model is damaged", 0)
+    end
+    return { Kind = "Parts", Data = Data }
+end
+
+local function CreateHiddenPart(ClassName)
+    local Part = Instance.new(ClassName)
     Part.CanCollide = false
     Part.CanQuery = false
     Part.CanTouch = false
     Part.CastShadow = false
+    return Part
+end
+
+local function CreateMeshHand(Side, Scale)
+    local Part = CreateHiddenPart("Part")
+    Part.Name = "ValorantHand" .. Side
+    Part.Anchored = true
+    Part.Size = Vector3.new(Scale / 4, Scale, Scale / 4)
 
     local Mesh = Instance.new("SpecialMesh")
     Mesh.MeshType = Enum.MeshType.FileMesh
-    Mesh.MeshId = HandIds[("jett_%s_grip.mesh"):format(Side:lower())]
-    Mesh.TextureId = HandIds[HandAssets.Texture]
+    Mesh.MeshId = HandModel.Ids[("jett_%s_grip.mesh"):format(Side:lower())]
+    Mesh.TextureId = HandModel.Ids[HandAssets.Texture]
+    Mesh.Scale = Vector3.new(Scale, Scale, Scale)
     Mesh.Parent = Part
 
-    HandParts[Side] = { Part = Part, Mesh = Mesh }
-    return HandParts[Side]
+    return { Root = Part, Scale = Scale, Visible = { Part } }
 end
 
-local function HideArm(Arm)
-    if not HiddenArms[Arm] then
-        local Hidden = { [Arm] = Arm.LocalTransparencyModifier }
-        for _, Child in Arm:GetChildren() do
-            if Child:IsA("Decal") then
-                Hidden[Child] = Child.LocalTransparencyModifier
-            end
-        end
-        HiddenArms[Arm] = Hidden
+-- Any triangle is two right-angled ones, and a thin wedge part is a right-angled triangle.
+-- Returns the local frame and size of both wedges.
+local function SplitTriangle(A, B, C, Thickness)
+    local AB, AC, BC = B - A, C - A, C - B
+    local LengthAB, LengthAC, LengthBC = AB:Dot(AB), AC:Dot(AC), BC:Dot(BC)
+    if LengthAB > LengthAC and LengthAB > LengthBC then
+        A, C = C, A
+    elseif LengthAC > LengthBC and LengthAC > LengthAB then
+        A, B = B, A
+    end
+    AB, AC, BC = B - A, C - A, C - B
+
+    local Right = AC:Cross(AB).Unit
+    local Up = BC:Cross(Right).Unit
+    local Back = BC.Unit
+    local Height = math.abs(AB:Dot(Up))
+
+    return {
+        {
+            Frame = CFrame.fromMatrix((A + B) / 2, Right, Up, Back),
+            Size = Vector3.new(Thickness, Height, math.abs(AB:Dot(Back))),
+        },
+        {
+            Frame = CFrame.fromMatrix((A + C) / 2, -Right, Up, -Back),
+            Size = Vector3.new(Thickness, Height, math.abs(AC:Dot(Back))),
+        },
+    }
+end
+
+-- Every wedge is welded to one anchored root, so moving the root moves the whole hand.
+local function CreatePartsHand(Side, Scale)
+    local Root = CreateHiddenPart("Part")
+    Root.Name = "ValorantHand" .. Side
+    Root.Anchored = true
+    Root.Transparency = 1
+    Root.Size = Vector3.new(0.05, 0.05, 0.05)
+
+    local Data = HandModel.Data
+    local Mirror = Side == "Left" and -1 or 1
+    local function GetVertex(Index)
+        local First = (Data.Triangles[Index] - 1) * 3
+        return Vector3.new(Data.Vertices[First + 1] * Mirror, Data.Vertices[First + 2], Data.Vertices[First + 3]) * Scale
     end
 
-    for Instance in HiddenArms[Arm] do
-        Instance.LocalTransparencyModifier = 1
+    local Visible = {}
+    for Index, Hex in Data.Colors do
+        local First = (Index - 1) * 3
+        local Color = Color3.fromHex(Hex)
+        for _, Half in SplitTriangle(GetVertex(First + 1), GetVertex(First + 2), GetVertex(First + 3), WedgeThickness * Scale) do
+            if Half.Size.Y > 0.001 and Half.Size.Z > 0.001 then
+                local Wedge = CreateHiddenPart("WedgePart")
+                Wedge.Massless = true
+                Wedge.Material = Enum.Material.SmoothPlastic
+                Wedge.Color = Color
+                Wedge.Size = Half.Size
+
+                local Weld = Instance.new("Weld")
+                Weld.Part0 = Root
+                Weld.Part1 = Wedge
+                Weld.C0 = Half.Frame
+                Weld.Parent = Wedge
+
+                Wedge.Parent = Root
+                table.insert(Visible, Wedge)
+            end
+        end
+    end
+
+    return { Root = Root, Scale = Scale, Visible = Visible }
+end
+
+local function GetHand(Side, Scale)
+    local Hand = HandParts[Side]
+    if Hand and math.abs(Hand.Scale - Scale) > Scale * RebuildTolerance then
+        Hand.Root:Destroy()
+        Hand = nil
+    end
+    if not Hand then
+        Hand = (HandModel.Kind == "Mesh" and CreateMeshHand or CreatePartsHand)(Side, Scale)
+        Hand.Transparency = 0
+        HandParts[Side] = Hand
+    end
+    return Hand
+end
+
+-- Sleeves and gloves can be separate parts under the arm, so everything below it is hidden too.
+local function HideArm(Arm)
+    local Hidden = HiddenArms[Arm] or {}
+    HiddenArms[Arm] = Hidden
+
+    local function Hide(Object)
+        if Object:IsA("BasePart") or Object:IsA("Decal") then
+            if Hidden[Object] == nil then
+                Hidden[Object] = Object.LocalTransparencyModifier
+            end
+            Object.LocalTransparencyModifier = 1
+        end
+    end
+
+    Hide(Arm)
+    for _, Object in Arm:GetDescendants() do
+        Hide(Object)
     end
 end
 
 local function ShowArm(Arm)
-    for Instance, Original in HiddenArms[Arm] do
-        Instance.LocalTransparencyModifier = Original
+    for Object, Original in HiddenArms[Arm] do
+        Object.LocalTransparencyModifier = Original
     end
     HiddenArms[Arm] = nil
 end
@@ -885,16 +1005,38 @@ local function GetHandFrame(Arm, LookVector)
     return CFrame.fromMatrix(Arm.Position, Up:Cross(Back), Up, Back), Length
 end
 
-local function UpdateHand(Side, Arm, Camera)
-    local Hand = HandParts[Side] or CreateHand(Side)
-    local Frame, Scale = GetHandFrame(Arm, Camera.CFrame.LookVector)
+-- The game makes the arms transparent while scoped, and the hands follow that. An arm that was never
+-- visible is only a holder for other parts, so its transparency says nothing.
+local function GetArmTransparency(Arm)
+    if Arm.Transparency < 1 then
+        VisibleArms[Arm] = true
+    end
+    return VisibleArms[Arm] and Arm.Transparency or 0
+end
 
-    Hand.Mesh.Scale = Vector3.new(Scale, Scale, Scale)
-    Hand.Part.Size = Vector3.new(Scale / 4, Scale, Scale / 4)
-    Hand.Part.CFrame = Frame
-    Hand.Part.Transparency = Arm.Transparency
-    Hand.Part.Parent = Camera
+local function UpdateHand(Side, Arm, Camera)
+    local Frame, Scale = GetHandFrame(Arm, Camera.CFrame.LookVector)
+    local Hand = GetHand(Side, Scale)
+    local Transparency = GetArmTransparency(Arm)
+
+    if Hand.Transparency ~= Transparency then
+        Hand.Transparency = Transparency
+        for _, Part in Hand.Visible do
+            Part.Transparency = Transparency
+        end
+    end
+    Hand.Root.CFrame = Frame
+    Hand.Root.Parent = Camera
     HideArm(Arm)
+end
+
+local HandsStatusText
+
+local function SetHandsStatus(Text)
+    if HandsStatusText ~= Text then
+        HandsStatusText = Text
+        HandsStatus:SetText(Text)
+    end
 end
 
 local function UpdateHands(Camera)
@@ -909,8 +1051,14 @@ local function UpdateHands(Camera)
         if Arm and Arm:IsDescendantOf(workspace) then
             UpdateHand(Side, Arm, Camera)
         elseif HandParts[Side] then
-            HandParts[Side].Part.Parent = nil
+            HandParts[Side].Root.Parent = nil
         end
+    end
+
+    if next(CurrentArms) then
+        SetHandsStatus(HandModel.Kind == "Mesh" and "Working" or "Working, simple model")
+    else
+        SetHandsStatus("Waiting for a weapon in first person")
     end
 end
 
@@ -920,7 +1068,7 @@ local function StopHands()
         ShowArm(Arm)
     end
     for _, Hand in HandParts do
-        Hand.Part:Destroy()
+        Hand.Root:Destroy()
     end
     table.clear(HandParts)
 end
@@ -932,9 +1080,15 @@ local function StartHands()
         return
     end
 
-    if not HandIds then
+    if not HandModel then
         HandsLoading = true
-        local Loaded, Result = pcall(LoadHandAssets)
+        SetHandsStatus("Loading...")
+
+        local Loaded, Result = pcall(LoadHandMeshes)
+        if not Loaded then
+            HandMeshProblem = Result
+            Loaded, Result = pcall(LoadHandTriangles)
+        end
         HandsLoading = false
 
         if Library.Unloaded then
@@ -944,7 +1098,7 @@ local function StartHands()
             Toggles.HandsEnabled:SetValue(false)
             return
         end
-        HandIds = Result
+        HandModel = Result
     end
 
     if Toggles.HandsEnabled.Value then
@@ -1835,6 +1989,8 @@ local function DescribeFighters()
     else
         table.insert(Lines, "LocalFighter: " .. type(Fighter))
     end
+
+    table.insert(Lines, ("Hands: %s, mesh problem: %s"):format(tostring(HandsStatusText), tostring(HandMeshProblem)))
 
     local Members, DuelReadable = GetDuelMembers()
     local Counts = {}
