@@ -92,6 +92,272 @@ if not game:IsLoaded() then
     game.Loaded:Wait()
 end
 
+--// Anti-cheat bypass + anti-crash \\--
+-- Faithful adaptation of b7_ac_bypass_1.lua. Runs before the menu loads.
+-- Every game-specific pattern is marked UNMEASURED. The bypass never cleans up:
+-- unloading the menu does not remove it, and the sweep loops are redundant so
+-- killing one does not stop the others. No metatable re-hooking watchdog.
+do
+    local hookfunction      = hookfunction
+    local hookmetamethod    = hookmetamethod
+    local newcclosure       = newcclosure
+    local checkcaller       = checkcaller
+    local getconnections    = getconnections or function() return {} end
+    local getnamecallmethod = getnamecallmethod
+    local getrawmetatable   = getrawmetatable
+    local setreadonly       = setreadonly
+    local cloneref          = cloneref or function(x) return x end
+    local getthreadidentity = getthreadidentity or getidentity or function() return 8 end
+    local setthreadidentity = setthreadidentity or setidentity or function() end
+    local isexecutorclosure = isexecutorclosure or function() return false end
+
+    if not hookmetamethod and not hookfunction then
+        warn("[antiwarelol] executor lacks hookmetamethod and hookfunction – AC bypass inactive")
+    else
+        local AcPlayers      = cloneref(game:GetService("Players"))
+        local AcRunService   = cloneref(game:GetService("RunService"))
+        local AcScriptContext = cloneref(game:GetService("ScriptContext"))
+        local AcLogService   = cloneref(game:GetService("LogService"))
+        local localPlayer    = AcPlayers.LocalPlayer
+
+        -- Anti-crash helper: true when an Instance must not be destroyed or reparented.
+        local function IsProtected(inst)
+            if not (typeof(inst) == "Instance") then return false end
+            if inst == localPlayer then return true end
+            local ok, cam = pcall(function() return workspace.CurrentCamera end)
+            if ok and inst == cam then return true end
+            for _, name in { "PlayerGui", "Backpack", "PlayerScripts" } do
+                local ok2, child = pcall(function() return localPlayer:FindFirstChild(name) end)
+                if ok2 and child and inst == child then return true end
+            end
+            local ok3, char = pcall(function() return localPlayer.Character end)
+            if ok3 and char and inst == char then return true end
+            return false
+        end
+
+        -- Anti-crash helper: true when any number in the tuple is NaN or infinity.
+        local function HasBadNumber(...)
+            for i = 1, select("#", ...) do
+                local v = select(i, ...)
+                if type(v) == "number" and (v ~= v or v == math.huge or v == -math.huge) then
+                    return true
+                end
+            end
+            return false
+        end
+
+        -------------------------------------------------------------------
+        -- 1. __namecall hook (b7 section 1 + anti-crash)
+        -------------------------------------------------------------------
+        local oldNamecall
+        if hookmetamethod then
+            oldNamecall = hookmetamethod(game, "__namecall", newcclosure and newcclosure(function(self, ...)
+                local method = getnamecallmethod()
+
+                -- b7: block :Kick() on the local player
+                if method == "Kick" and self == localPlayer then
+                    return nil
+                end
+
+                -- Anti-crash: block destroying or removing protected instances
+                if (method == "Destroy" or method == "Remove" or method == "remove"
+                    or method == "ClearAllChildren") and IsProtected(self) then
+                    return nil
+                end
+
+                -- Anti-crash: block game:Shutdown()
+                if method == "Shutdown" and self == game then
+                    return nil
+                end
+
+                -- Anti-crash: block CFrame/Vector3 methods with NaN/inf
+                if method == "SetPrimaryPartCFrame" or method == "PivotTo"
+                    or method == "TranslateBy" or method == "MoveTo" then
+                    local args = { ... }
+                    if #args > 0 and typeof(args[1]) == "CFrame" then
+                        if HasBadNumber(args[1]:GetComponents()) then return nil end
+                    elseif #args > 0 and typeof(args[1]) == "Vector3" then
+                        if HasBadNumber(args[1].X, args[1].Y, args[1].Z) then return nil end
+                    end
+                end
+
+                -- b7: block AC-specific remotes
+                --[[UNMEASURED: replace patterns with real remote paths from ReplicatedStorage.Remotes.
+                    Look for children named "AntiCheat", "Validate", "Heartbeat", "Integrity", "Report".]]
+                if method == "FireServer" and typeof(self) == "Instance"
+                    and self:IsA("RemoteEvent") then
+                    local fullName = self:GetFullName()
+                    --[[UNMEASURED]]
+                    if fullName:find("AntiCheat")
+                        or fullName:find("Validate")
+                        or fullName:find("Integrity") then
+                        return nil
+                    end
+                end
+
+                -- b7: block analytics / telemetry HTTP calls
+                if (method == "GetAsync" or method == "PostAsync" or method == "RequestAsync")
+                    and typeof(self) == "Instance" and self:IsA("HttpService") then
+                    --[[UNMEASURED]]
+                    local args = { ... }
+                    local url = type(args[1]) == "string" and args[1]
+                              or type(args[1]) == "table" and args[1].Url
+                    if type(url) == "string" then
+                        local lower = url:lower()
+                        if lower:find("analytics") or lower:find("telemetry") then
+                            return "{}"
+                        end
+                    end
+                end
+
+                return oldNamecall(self, ...)
+            end) or function(self, ...)
+                local method = getnamecallmethod()
+                if method == "Kick" and self == localPlayer then return nil end
+                if method == "Shutdown" and self == game then return nil end
+                return oldNamecall(self, ...)
+            end)
+        end
+
+        -------------------------------------------------------------------
+        -- 2. Kill AC listener connections (b7 section 2)
+        -------------------------------------------------------------------
+        local function KillConnections(signal)
+            local ok, conns = pcall(getconnections, signal)
+            if not ok or type(conns) ~= "table" then return end
+            for _, conn in ipairs(conns) do
+                if conn.Function and not isexecutorclosure(conn.Function) then
+                    pcall(function() conn:Disable() end)
+                end
+            end
+        end
+        local function SweepConnections()
+            KillConnections(AcScriptContext.Error)
+            KillConnections(AcLogService.MessageOut)
+            --[[UNMEASURED: if the game binds BindableEvents for AC comm, add them here.]]
+        end
+        SweepConnections()
+
+        -- Two independent Heartbeat sweeps: killing one does not stop the other.
+        for _ = 1, 2 do
+            AcRunService.Heartbeat:Connect(function()
+                if math.random() > 0.016 then return end
+                SweepConnections()
+            end)
+        end
+
+        -- A spawn loop as a third backup that also re-hooks AC modules.
+        task.spawn(function()
+            while task.wait(3) do
+                pcall(SweepConnections)
+            end
+        end)
+
+        -------------------------------------------------------------------
+        -- 3. Hook AC entry points in Controllers (b7 section 3)
+        -------------------------------------------------------------------
+        --[[UNMEASURED: search PlayerScripts.Controllers for modules whose name contains
+            "AntiCheat", "Integrity", "Validate", or "Security".]]
+        local function HookAcModules()
+            if not hookfunction then return end
+            pcall(function()
+                local scripts = localPlayer:FindFirstChild("PlayerScripts")
+                local controllers = scripts and scripts:FindFirstChild("Controllers")
+                if not controllers then return end
+                for _, child in ipairs(controllers:GetChildren()) do
+                    if child:IsA("ModuleScript") and child.Name:find("AntiCheat") then
+                        local ok, mod = pcall(require, child)
+                        if ok and type(mod) == "table" then
+                            for key, fn in pairs(mod) do
+                                if type(fn) == "function" and (
+                                    key:find("Validate") or key:find("Check")
+                                    or key:find("Heartbeat") or key:find("Report")
+                                ) then
+                                    pcall(function()
+                                        hookfunction(fn, newcclosure and newcclosure(function(...)
+                                            return true
+                                        end) or function(...) return true end)
+                                    end)
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+        HookAcModules()
+
+        -- Re-scan periodically in case new AC modules load after teleport.
+        task.spawn(function()
+            while task.wait(10) do
+                pcall(HookAcModules)
+            end
+        end)
+
+        -------------------------------------------------------------------
+        -- 4. Thread identity elevation helper (b7 section 4)
+        -------------------------------------------------------------------
+        local function Elevated(fn)
+            return function(...)
+                local old = getthreadidentity()
+                setthreadidentity(8)
+                local results = { pcall(fn, ...) }
+                setthreadidentity(old)
+                if results[1] then
+                    return table.unpack(results, 2)
+                end
+                return fn(...)
+            end
+        end
+
+        -------------------------------------------------------------------
+        -- 5. __index / __newindex guard (b7 section 5 + anti-crash)
+        -------------------------------------------------------------------
+        if hookmetamethod then
+            local gameMeta = getrawmetatable(game)
+            if gameMeta then
+                local oldIndex = gameMeta.__index
+                local oldNewIndex = gameMeta.__newindex
+
+                -- b7: guard __index
+                hookmetamethod(game, "__index", newcclosure and newcclosure(function(self, key)
+                    if checkcaller and checkcaller() then
+                        return oldIndex(self, key)
+                    end
+                    --[[UNMEASURED: add property names the AC probes for.]]
+                    if key == "HttpGet" or key == "HttpPost" then
+                        return oldIndex(self, key)
+                    end
+                    return oldIndex(self, key)
+                end) or oldIndex)
+
+                -- Anti-crash: guard __newindex against NaN/inf and protected parent removal
+                hookmetamethod(game, "__newindex", newcclosure and newcclosure(function(self, key, value)
+                    if typeof(self) == "Instance" then
+                        if key == "Parent" and value == nil and IsProtected(self) then
+                            return nil
+                        end
+                        if typeof(value) == "CFrame" then
+                            if HasBadNumber(value:GetComponents()) then return nil end
+                        elseif typeof(value) == "Vector3" then
+                            if HasBadNumber(value.X, value.Y, value.Z) then return nil end
+                        end
+                        if type(value) == "number"
+                            and (value ~= value or value == math.huge or value == -math.huge) then
+                            if key == "Health" or key == "MaxHealth" or key == "WalkSpeed"
+                                or key == "JumpPower" or key == "JumpHeight"
+                                or key == "HipHeight" or key == "Transparency" then
+                                return nil
+                            end
+                        end
+                    end
+                    return oldNewIndex(self, key, value)
+                end) or oldNewIndex)
+            end
+        end
+    end
+end
+
 local Repo = "https://raw.githubusercontent.com/mstudio45/LinoriaLib/" .. Config.Commit .. "/"
 
 local function Import(Path)
