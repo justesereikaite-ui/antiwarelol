@@ -5,7 +5,7 @@ local Config = {
     Title = "antiwarelol",
     Folder = "antiwarelol",
     MenuKey = "RightShift",
-    ScriptUrl = "https://raw.githubusercontent.com/justesereikaite-ui/antiwarelol/chatclaude/adoring-noether-kbeoou/main.lua",
+    ScriptUrl = "https://raw.githubusercontent.com/justesereikaite-ui/antiwarelol/chatclaude/adoring-noether-kbeoou/loader.lua",
     Commit = "a990198f968861412ce79519018ebfa438ea801e",
 }
 
@@ -164,2675 +164,2742 @@ local Tabs = {
 }
 
 --// Main tab \\--
-local function AddAimOptions(Box, Prefix)
-    Box:AddToggle(Prefix .. "TeamCheck", {
-        Text = "Team check",
-        Tooltip = "Never targets teammates",
-        Default = true,
-    })
-    Box:AddToggle(Prefix .. "VisibleCheck", {
-        Text = "Visible check",
-        Tooltip = "Only targets enemies that are not behind a wall",
-        Default = true,
-    })
-    Box:AddSlider(Prefix .. "Radius", {
-        Text = "FOV radius",
-        Default = 240,
-        Min = 10,
-        Max = 1000,
-        Rounding = 0,
-    })
-    Box:AddToggle(Prefix .. "ShowFov", { Text = "Show FOV", Default = true })
+local TriggerStatus
+do
+    local function AddAimOptions(Box, Prefix)
+        Box:AddToggle(Prefix .. "TeamCheck", {
+            Text = "Team check",
+            Tooltip = "Never targets teammates",
+            Default = true,
+        })
+        Box:AddToggle(Prefix .. "VisibleCheck", {
+            Text = "Visible check",
+            Tooltip = "Only targets enemies that are not behind a wall",
+            Default = true,
+        })
+        Box:AddSlider(Prefix .. "Radius", {
+            Text = "FOV radius",
+            Default = 240,
+            Min = 10,
+            Max = 1000,
+            Rounding = 0,
+        })
+        Box:AddToggle(Prefix .. "ShowFov", { Text = "Show FOV", Default = true })
 
-    local CircleOptions = Box:AddDependencyBox()
-    CircleOptions:AddLabel("FOV color"):AddColorPicker(Prefix .. "FovColor", {
-        Title = "FOV color",
-        Default = Color3.new(1, 1, 1),
+        local CircleOptions = Box:AddDependencyBox()
+        CircleOptions:AddLabel("FOV color"):AddColorPicker(Prefix .. "FovColor", {
+            Title = "FOV color",
+            Default = Color3.new(1, 1, 1),
+        })
+        CircleOptions:AddToggle(Prefix .. "FillFov", { Text = "Fill FOV", Default = false })
+        CircleOptions:AddLabel("Fill color"):AddColorPicker(Prefix .. "FillColor", {
+            Title = "Fill color",
+            Default = Color3.new(1, 1, 1),
+        })
+        CircleOptions:AddSlider(Prefix .. "FillTransparency", {
+            Text = "Fill transparency",
+            Default = 80,
+            Min = 0,
+            Max = 100,
+            Rounding = 0,
+            Suffix = "%",
+        })
+        CircleOptions:SetupDependencies({ { Toggles[Prefix .. "ShowFov"], true } })
+    end
+
+    local SilentBox = Tabs.Main:AddLeftGroupbox("Silent aim")
+    SilentBox:AddToggle("SilentEnabled", {
+        Text = "Silent aim",
+        Tooltip = "Shots go to the enemy's head inside the FOV, the camera does not move",
+        Default = false,
     })
-    CircleOptions:AddToggle(Prefix .. "FillFov", { Text = "Fill FOV", Default = false })
-    CircleOptions:AddLabel("Fill color"):AddColorPicker(Prefix .. "FillColor", {
-        Title = "Fill color",
-        Default = Color3.new(1, 1, 1),
+    local SilentOptions = SilentBox:AddDependencyBox()
+    AddAimOptions(SilentOptions, "Silent")
+    SilentOptions:SetupDependencies({ { Toggles.SilentEnabled, true } })
+
+    local AimbotBox = Tabs.Main:AddLeftGroupbox("Aimbot")
+    AimbotBox:AddToggle("AimbotEnabled", {
+        Text = "Aimbot",
+        Tooltip = "Turns the camera to the enemy's head inside the FOV",
+        Default = false,
     })
-    CircleOptions:AddSlider(Prefix .. "FillTransparency", {
-        Text = "Fill transparency",
-        Default = 80,
+    local AimbotOptions = AimbotBox:AddDependencyBox()
+    AddAimOptions(AimbotOptions, "Aimbot")
+    AimbotOptions:AddSlider("AimbotSmoothness", {
+        Text = "Smoothing",
+        Tooltip = "0% snaps to the enemy instantly, 100% is the slowest",
+        Default = 20,
         Min = 0,
         Max = 100,
         Rounding = 0,
         Suffix = "%",
     })
-    CircleOptions:SetupDependencies({ { Toggles[Prefix .. "ShowFov"], true } })
+    AimbotOptions:SetupDependencies({ { Toggles.AimbotEnabled, true } })
+
+    local TriggerBox = Tabs.Main:AddLeftGroupbox("Triggerbot")
+    TriggerBox:AddToggle("TriggerEnabled", {
+        Text = "Triggerbot",
+        Tooltip = "Shoots by itself where you look: the head is a headshot, the rest is a body shot",
+        Default = false,
+    })
+    local TriggerOptions = TriggerBox:AddDependencyBox()
+    TriggerStatus = TriggerOptions:AddLabel("Ready", true)
+    TriggerOptions:AddToggle("TriggerTeamCheck", {
+        Text = "Team check",
+        Tooltip = "Never shoots teammates",
+        Default = true,
+    })
+    TriggerOptions:AddToggle("TriggerAntiKatana", {
+        Text = "Anti katana",
+        Tooltip = "Does not shoot enemies who hold a Katana, so they cannot send your bullets back",
+        Default = true,
+    })
+    TriggerOptions:AddToggle("TriggerAntiShield", {
+        Text = "Anti riot shield",
+        Tooltip = "Does not shoot enemies who face you with a Riot Shield",
+        Default = true,
+    })
+    TriggerOptions:SetupDependencies({ { Toggles.TriggerEnabled, true } })
 end
 
-local SilentBox = Tabs.Main:AddLeftGroupbox("Silent aim")
-SilentBox:AddToggle("SilentEnabled", {
-    Text = "Silent aim",
-    Tooltip = "Shots go to the enemy's head inside the FOV, the camera does not move",
-    Default = false,
-})
-local SilentOptions = SilentBox:AddDependencyBox()
-AddAimOptions(SilentOptions, "Silent")
-SilentOptions:SetupDependencies({ { Toggles.SilentEnabled, true } })
-
-local AimbotBox = Tabs.Main:AddLeftGroupbox("Aimbot")
-AimbotBox:AddToggle("AimbotEnabled", {
-    Text = "Aimbot",
-    Tooltip = "Turns the camera to the enemy's head inside the FOV",
-    Default = false,
-})
-local AimbotOptions = AimbotBox:AddDependencyBox()
-AddAimOptions(AimbotOptions, "Aimbot")
-AimbotOptions:AddSlider("AimbotSmoothness", {
-    Text = "Smoothing",
-    Tooltip = "0% snaps to the enemy instantly, 100% is the slowest",
-    Default = 20,
-    Min = 0,
-    Max = 100,
-    Rounding = 0,
-    Suffix = "%",
-})
-AimbotOptions:SetupDependencies({ { Toggles.AimbotEnabled, true } })
-
-local TriggerBox = Tabs.Main:AddLeftGroupbox("Triggerbot")
-TriggerBox:AddToggle("TriggerEnabled", {
-    Text = "Triggerbot",
-    Tooltip = "Shoots by itself where you look: the head is a headshot, the rest is a body shot",
-    Default = false,
-})
-local TriggerOptions = TriggerBox:AddDependencyBox()
-local TriggerStatus = TriggerOptions:AddLabel("Ready", true)
-TriggerOptions:AddToggle("TriggerTeamCheck", {
-    Text = "Team check",
-    Tooltip = "Never shoots teammates",
-    Default = true,
-})
-TriggerOptions:AddToggle("TriggerAntiKatana", {
-    Text = "Anti katana",
-    Tooltip = "Does not shoot enemies who hold a Katana, so they cannot send your bullets back",
-    Default = true,
-})
-TriggerOptions:AddToggle("TriggerAntiShield", {
-    Text = "Anti riot shield",
-    Tooltip = "Does not shoot enemies who face you with a Riot Shield",
-    Default = true,
-})
-TriggerOptions:SetupDependencies({ { Toggles.TriggerEnabled, true } })
-
 --// Gui helpers \\--
-local function ParentGui(Gui)
-    if not pcall(function()
-        Gui.Parent = gethui and gethui() or CoreGui
-    end) then
-        Gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+local ParentGui
+do
+    function ParentGui(Gui)
+        if not pcall(function()
+            Gui.Parent = gethui and gethui() or CoreGui
+        end) then
+            Gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+        end
     end
 end
 
 --// Game modules \\--
--- Game modules refuse to load for scripts that run with a higher identity than the game's own.
-local function RequireGameModule(Module)
-    local OldIdentity = getthreadidentity and setthreadidentity and getthreadidentity()
-    if OldIdentity then
-        setthreadidentity(2)
-    end
-    local Loaded, Result = pcall(require, Module)
-    if OldIdentity then
-        setthreadidentity(OldIdentity)
-    end
-
-    if not Loaded then
-        error(("%s could not be read: %s"):format(Module.Name, tostring(Result)), 0)
-    end
-    return Result
-end
-
-local ControllerCache = {}
-
-local function GetController(Name)
-    if not ControllerCache[Name] then
-        local Scripts = LocalPlayer:FindFirstChild("PlayerScripts")
-        local Folder = Scripts and Scripts:FindFirstChild(RivalsAim.Controllers)
-        local Module = Folder and Folder:FindFirstChild(Name)
-        if not Module then
-            error(Name .. " was not found. Is this RIVALS?", 0)
+local RequireGameModule, ControllerCache, GetController
+do
+    -- Game modules refuse to load for scripts that run with a higher identity than the game's own.
+    function RequireGameModule(Module)
+        local OldIdentity = getthreadidentity and setthreadidentity and getthreadidentity()
+        if OldIdentity then
+            setthreadidentity(2)
+        end
+        local Loaded, Result = pcall(require, Module)
+        if OldIdentity then
+            setthreadidentity(OldIdentity)
         end
 
-        local Controller = RequireGameModule(Module)
-        if type(Controller) ~= "table" then
-            error(Name .. " has an unknown layout", 0)
+        if not Loaded then
+            error(("%s could not be read: %s"):format(Module.Name, tostring(Result)), 0)
         end
-        ControllerCache[Name] = Controller
+        return Result
     end
-    return ControllerCache[Name]
+
+    ControllerCache = {}
+
+    function GetController(Name)
+        if not ControllerCache[Name] then
+            local Scripts = LocalPlayer:FindFirstChild("PlayerScripts")
+            local Folder = Scripts and Scripts:FindFirstChild(RivalsAim.Controllers)
+            local Module = Folder and Folder:FindFirstChild(Name)
+            if not Module then
+                error(Name .. " was not found. Is this RIVALS?", 0)
+            end
+
+            local Controller = RequireGameModule(Module)
+            if type(Controller) ~= "table" then
+                error(Name .. " has an unknown layout", 0)
+            end
+            ControllerCache[Name] = Controller
+        end
+        return ControllerCache[Name]
+    end
 end
 
 --// Targets \\--
--- Returns the list of players in the current duel, or nil outside a duel. The second value tells whether the
--- game's duel data could be read at all.
-local function GetDuelMembers()
-    local Loaded, Controller = pcall(GetController, RivalsAim.Spectate)
-    if not Loaded then
-        return nil, false
-    end
-
-    local Duel = Controller.CurrentDuelSubject
-    local Members = type(Duel) == "table" and Duel._duelers_by_player
-    return type(Members) == "table" and Members or nil, true
-end
-
-local function GetRelation(Player, Members, DuelReadable)
-    if Members then
-        local Member = Members[Player]
-        if type(Member) ~= "table" then
-            return nil
+local GetDuelMembers, GetRelation, GetLivingCharacter, CreateSightParams, FindTarget
+do
+    -- Returns the list of players in the current duel, or nil outside a duel. The second value tells whether the
+    -- game's duel data could be read at all.
+    function GetDuelMembers()
+        local Loaded, Controller = pcall(GetController, RivalsAim.Spectate)
+        if not Loaded then
+            return nil, false
         end
-        return Member._is_ally and "Teammate" or "Enemy"
+
+        local Duel = Controller.CurrentDuelSubject
+        local Members = type(Duel) == "table" and Duel._duelers_by_player
+        return type(Members) == "table" and Members or nil, true
     end
 
-    if Player.Team and LocalPlayer.Team and not Player.Neutral and not LocalPlayer.Neutral then
-        return Player.Team == LocalPlayer.Team and "Teammate" or "Enemy"
+    function GetRelation(Player, Members, DuelReadable)
+        if Members then
+            local Member = Members[Player]
+            if type(Member) ~= "table" then
+                return nil
+            end
+            return Member._is_ally and "Teammate" or "Enemy"
+        end
+
+        if Player.Team and LocalPlayer.Team and not Player.Neutral and not LocalPlayer.Neutral then
+            return Player.Team == LocalPlayer.Team and "Teammate" or "Enemy"
+        end
+        return DuelReadable and "Enemy" or "Unknown"
     end
-    return DuelReadable and "Enemy" or "Unknown"
-end
 
-local function GetLivingCharacter(Player)
-    local Character = Player.Character
-    local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
-    if Humanoid and Humanoid.Health > 0 and Character:FindFirstChild("HumanoidRootPart") then
-        return Character
-    end
-    return nil
-end
-
-local function CreateSightParams()
-    local Params = RaycastParams.new()
-    Params.FilterType = Enum.RaycastFilterType.Exclude
-
-    local Ignored = { LocalPlayer.Character, workspace.CurrentCamera }
-    local ViewModels = workspace:FindFirstChild(RivalsAim.ViewModels)
-    if ViewModels then
-        table.insert(Ignored, ViewModels)
-    end
-    Params.FilterDescendantsInstances = Ignored
-    return Params
-end
-
-local function CanSee(Origin, Part, Character, Params)
-    local Hit = workspace:Raycast(Origin, Part.Position - Origin, Params)
-    return Hit == nil or Hit.Instance:IsDescendantOf(Character)
-end
-
--- The closest head to the crosshair inside the FOV circle that can be seen from every given origin.
-local function FindTarget(Prefix, Origins)
-    local Camera = workspace.CurrentCamera
-    if not GetLivingCharacter(LocalPlayer) then
+    function GetLivingCharacter(Player)
+        local Character = Player.Character
+        local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+        if Humanoid and Humanoid.Health > 0 and Character:FindFirstChild("HumanoidRootPart") then
+            return Character
+        end
         return nil
     end
 
-    local Members, DuelReadable = GetDuelMembers()
-    local Params = CreateSightParams()
-    local Center = Camera.ViewportSize / 2
-    local Best, BestDistance = nil, Options[Prefix .. "Radius"].Value
+    function CreateSightParams()
+        local Params = RaycastParams.new()
+        Params.FilterType = Enum.RaycastFilterType.Exclude
 
-    for _, Player in Players:GetPlayers() do
-        local Relation = Player ~= LocalPlayer and GetRelation(Player, Members, DuelReadable)
-        if not Relation or (Toggles[Prefix .. "TeamCheck"].Value and Relation ~= "Enemy") then
-            continue
+        local Ignored = { LocalPlayer.Character, workspace.CurrentCamera }
+        local ViewModels = workspace:FindFirstChild(RivalsAim.ViewModels)
+        if ViewModels then
+            table.insert(Ignored, ViewModels)
         end
-
-        local Character = GetLivingCharacter(Player)
-        local Head = Character and (Character:FindFirstChild(RivalsAim.Head) or Character:FindFirstChild("Head"))
-        if not Head then
-            continue
-        end
-
-        local Point = Camera:WorldToViewportPoint(Head.Position)
-        local Distance = (Vector2.new(Point.X, Point.Y) - Center).Magnitude
-        if Point.Z <= 0 or not (Distance <= BestDistance) then
-            continue
-        end
-
-        local Visible = true
-        if Toggles[Prefix .. "VisibleCheck"].Value then
-            for _, Origin in Origins do
-                Visible = Visible and CanSee(Origin, Head, Character, Params)
-            end
-        end
-        if Visible then
-            Best, BestDistance = Head, Distance
-        end
+        Params.FilterDescendantsInstances = Ignored
+        return Params
     end
 
-    return Best
+    local function CanSee(Origin, Part, Character, Params)
+        local Hit = workspace:Raycast(Origin, Part.Position - Origin, Params)
+        return Hit == nil or Hit.Instance:IsDescendantOf(Character)
+    end
+
+    -- The closest head to the crosshair inside the FOV circle that can be seen from every given origin.
+    function FindTarget(Prefix, Origins)
+        local Camera = workspace.CurrentCamera
+        if not GetLivingCharacter(LocalPlayer) then
+            return nil
+        end
+
+        local Members, DuelReadable = GetDuelMembers()
+        local Params = CreateSightParams()
+        local Center = Camera.ViewportSize / 2
+        local Best, BestDistance = nil, Options[Prefix .. "Radius"].Value
+
+        for _, Player in Players:GetPlayers() do
+            local Relation = Player ~= LocalPlayer and GetRelation(Player, Members, DuelReadable)
+            if not Relation or (Toggles[Prefix .. "TeamCheck"].Value and Relation ~= "Enemy") then
+                continue
+            end
+
+            local Character = GetLivingCharacter(Player)
+            local Head = Character and (Character:FindFirstChild(RivalsAim.Head) or Character:FindFirstChild("Head"))
+            if not Head then
+                continue
+            end
+
+            local Point = Camera:WorldToViewportPoint(Head.Position)
+            local Distance = (Vector2.new(Point.X, Point.Y) - Center).Magnitude
+            if Point.Z <= 0 or not (Distance <= BestDistance) then
+                continue
+            end
+
+            local Visible = true
+            if Toggles[Prefix .. "VisibleCheck"].Value then
+                for _, Origin in Origins do
+                    Visible = Visible and CanSee(Origin, Head, Character, Params)
+                end
+            end
+            if Visible then
+                Best, BestDistance = Head, Distance
+            end
+        end
+
+        return Best
+    end
 end
 
 --// Silent aim \\--
-local SilentFighter, SilentWrapper, SilentPrior
-local SilentProblem
-local LastSilentSync = 0
+local StopSilentAim, IsHoldingGun, UpdateSilentAim
+do
+    local SilentFighter, SilentWrapper, SilentPrior
+    local SilentProblem
+    local LastSilentSync = 0
 
-local function ReadPackedPosition(Packed)
-    if type(Packed) ~= "table" then
-        error("the camera data has an unknown layout", 0)
-    end
-
-    local Values = {}
-    for Index = 0, 5 do
-        local Value = Packed[string.char(Index)]
-        if type(Value) ~= "number" or Value ~= Value or math.abs(Value) == math.huge then
+    local function ReadPackedPosition(Packed)
+        if type(Packed) ~= "table" then
             error("the camera data has an unknown layout", 0)
         end
-        Values[Index] = Value
-    end
-    return Vector3.new(Values[0], Values[1], Values[2])
-end
 
-local function PackFrame(Frame)
-    local Pitch, Yaw, Roll = Frame:ToOrientation()
-    return {
-        ["\0"] = Frame.Position.X,
-        ["\1"] = Frame.Position.Y,
-        ["\2"] = Frame.Position.Z,
-        ["\3"] = Pitch,
-        ["\4"] = Yaw,
-        ["\5"] = Roll,
-    }
-end
-
-local function RedirectCameraData(Data)
-    if type(Data) ~= "table" then
-        error("the camera data has an unknown layout", 0)
-    end
-
-    local Keys = RivalsAim.Packet
-    local CameraOrigin = ReadPackedPosition(Data[Keys.Camera])
-    local MuzzleOrigin = ReadPackedPosition(Data[Keys.Muzzle])
-    local Head = FindTarget("Silent", { CameraOrigin, MuzzleOrigin })
-    if not Head then
-        return Data
-    end
-
-    local Redirected = table.clone(Data)
-    Redirected[Keys.Camera] = PackFrame(CFrame.lookAt(CameraOrigin, Head.Position))
-    Redirected[Keys.Muzzle] = PackFrame(CFrame.lookAt(MuzzleOrigin, Head.Position))
-    Redirected[Keys.HitPart] = Head
-    Redirected[Keys.HitOffset] = PackFrame(CFrame.new())
-    return Redirected
-end
-
-local function StopSilentAim()
-    if SilentFighter and rawget(SilentFighter, "GetCameraData") == SilentWrapper then
-        rawset(SilentFighter, "GetCameraData", SilentPrior)
-    end
-    SilentFighter, SilentWrapper, SilentPrior = nil, nil, nil
-end
-
-local function IsHoldingGun(Fighter)
-    local Item = Fighter.EquippedItem
-    return type(Item) == "table" and type(Item.Info) == "table" and Item.Info.Type == RivalsAim.GunType
-end
-
--- The game creates a new fighter after a respawn, so this runs again and again while silent aim is on.
-local function SyncSilentAim()
-    local Fighter = GetController(RivalsAim.Fighter).LocalFighter
-    if Fighter == SilentFighter then
-        if Fighter and rawget(Fighter, "GetCameraData") ~= SilentWrapper then
-            error("another script replaced the same function", 0)
+        local Values = {}
+        for Index = 0, 5 do
+            local Value = Packed[string.char(Index)]
+            if type(Value) ~= "number" or Value ~= Value or math.abs(Value) == math.huge then
+                error("the camera data has an unknown layout", 0)
+            end
+            Values[Index] = Value
         end
-        return
+        return Vector3.new(Values[0], Values[1], Values[2])
     end
 
-    StopSilentAim()
-    if type(Fighter) ~= "table" then
-        return
+    local function PackFrame(Frame)
+        local Pitch, Yaw, Roll = Frame:ToOrientation()
+        return {
+            ["\0"] = Frame.Position.X,
+            ["\1"] = Frame.Position.Y,
+            ["\2"] = Frame.Position.Z,
+            ["\3"] = Pitch,
+            ["\4"] = Yaw,
+            ["\5"] = Roll,
+        }
     end
 
-    local Original = Fighter.GetCameraData
-    if type(Original) ~= "function" then
-        error("GetCameraData was not found", 0)
+    local function RedirectCameraData(Data)
+        if type(Data) ~= "table" then
+            error("the camera data has an unknown layout", 0)
+        end
+
+        local Keys = RivalsAim.Packet
+        local CameraOrigin = ReadPackedPosition(Data[Keys.Camera])
+        local MuzzleOrigin = ReadPackedPosition(Data[Keys.Muzzle])
+        local Head = FindTarget("Silent", { CameraOrigin, MuzzleOrigin })
+        if not Head then
+            return Data
+        end
+
+        local Redirected = table.clone(Data)
+        Redirected[Keys.Camera] = PackFrame(CFrame.lookAt(CameraOrigin, Head.Position))
+        Redirected[Keys.Muzzle] = PackFrame(CFrame.lookAt(MuzzleOrigin, Head.Position))
+        Redirected[Keys.HitPart] = Head
+        Redirected[Keys.HitOffset] = PackFrame(CFrame.new())
+        return Redirected
     end
 
-    local function Wrapper(self, ...)
-        local Results = table.pack(Original(self, ...))
-        if Toggles.SilentEnabled.Value and not SilentProblem and not Library.Unloaded
-            and self == Fighter and select("#", ...) == 0 and IsHoldingGun(Fighter) then
-            local Worked, Redirected = pcall(RedirectCameraData, Results[1])
-            if Worked then
-                Results[1] = Redirected
-            else
-                -- The game is calling here, so the switch is turned off later from this script's own loop.
-                SilentProblem = Redirected
+    function StopSilentAim()
+        if SilentFighter and rawget(SilentFighter, "GetCameraData") == SilentWrapper then
+            rawset(SilentFighter, "GetCameraData", SilentPrior)
+        end
+        SilentFighter, SilentWrapper, SilentPrior = nil, nil, nil
+    end
+
+    function IsHoldingGun(Fighter)
+        local Item = Fighter.EquippedItem
+        return type(Item) == "table" and type(Item.Info) == "table" and Item.Info.Type == RivalsAim.GunType
+    end
+
+    -- The game creates a new fighter after a respawn, so this runs again and again while silent aim is on.
+    local function SyncSilentAim()
+        local Fighter = GetController(RivalsAim.Fighter).LocalFighter
+        if Fighter == SilentFighter then
+            if Fighter and rawget(Fighter, "GetCameraData") ~= SilentWrapper then
+                error("another script replaced the same function", 0)
+            end
+            return
+        end
+
+        StopSilentAim()
+        if type(Fighter) ~= "table" then
+            return
+        end
+
+        local Original = Fighter.GetCameraData
+        if type(Original) ~= "function" then
+            error("GetCameraData was not found", 0)
+        end
+
+        local function Wrapper(self, ...)
+            local Results = table.pack(Original(self, ...))
+            if Toggles.SilentEnabled.Value and not SilentProblem and not Library.Unloaded
+                and self == Fighter and select("#", ...) == 0 and IsHoldingGun(Fighter) then
+                local Worked, Redirected = pcall(RedirectCameraData, Results[1])
+                if Worked then
+                    Results[1] = Redirected
+                else
+                    -- The game is calling here, so the switch is turned off later from this script's own loop.
+                    SilentProblem = Redirected
+                end
+            end
+            return table.unpack(Results, 1, Results.n)
+        end
+
+        SilentFighter, SilentWrapper, SilentPrior = Fighter, Wrapper, rawget(Fighter, "GetCameraData")
+        rawset(Fighter, "GetCameraData", Wrapper)
+    end
+
+    function UpdateSilentAim()
+        if not Toggles.SilentEnabled.Value then
+            return
+        end
+
+        if not SilentProblem and os.clock() - LastSilentSync >= RivalsAim.SyncInterval then
+            LastSilentSync = os.clock()
+            local Synced, Problem = pcall(SyncSilentAim)
+            if not Synced then
+                SilentProblem = Problem
             end
         end
-        return table.unpack(Results, 1, Results.n)
-    end
 
-    SilentFighter, SilentWrapper, SilentPrior = Fighter, Wrapper, rawget(Fighter, "GetCameraData")
-    rawset(Fighter, "GetCameraData", Wrapper)
-end
-
-local function UpdateSilentAim()
-    if not Toggles.SilentEnabled.Value then
-        return
-    end
-
-    if not SilentProblem and os.clock() - LastSilentSync >= RivalsAim.SyncInterval then
-        LastSilentSync = os.clock()
-        local Synced, Problem = pcall(SyncSilentAim)
-        if not Synced then
-            SilentProblem = Problem
+        if SilentProblem then
+            Library:Notify("Silent aim is off: " .. tostring(SilentProblem), 8)
+            Toggles.SilentEnabled:SetValue(false)
         end
     end
 
-    if SilentProblem then
-        Library:Notify("Silent aim is off: " .. tostring(SilentProblem), 8)
-        Toggles.SilentEnabled:SetValue(false)
-    end
+    Toggles.SilentEnabled:OnChanged(function()
+        SilentProblem = nil
+        LastSilentSync = 0
+        if not Toggles.SilentEnabled.Value then
+            StopSilentAim()
+        end
+    end)
 end
-
-Toggles.SilentEnabled:OnChanged(function()
-    SilentProblem = nil
-    LastSilentSync = 0
-    if not Toggles.SilentEnabled.Value then
-        StopSilentAim()
-    end
-end)
 
 --// Aimbot \\--
--- At 100% the camera covers about two thirds of the way to the enemy in this many seconds.
-local SlowestSmoothing = 0.5
+local UpdateAimbot
+do
+    -- At 100% the camera covers about two thirds of the way to the enemy in this many seconds.
+    local SlowestSmoothing = 0.5
 
-local function SmoothingAlpha(DeltaTime, Percent)
-    if Percent <= 0 then
-        return 1
-    end
-    return 1 - math.exp(-DeltaTime / (SlowestSmoothing * Percent / 100))
-end
-
-local function UpdateAimbot(Camera, DeltaTime)
-    if not Toggles.AimbotEnabled.Value then
-        return
+    local function SmoothingAlpha(DeltaTime, Percent)
+        if Percent <= 0 then
+            return 1
+        end
+        return 1 - math.exp(-DeltaTime / (SlowestSmoothing * Percent / 100))
     end
 
-    local Head = FindTarget("Aimbot", { Camera.CFrame.Position })
-    if Head then
-        local Goal = CFrame.lookAt(Camera.CFrame.Position, Head.Position)
-        Camera.CFrame = Camera.CFrame:Lerp(Goal, SmoothingAlpha(DeltaTime, Options.AimbotSmoothness.Value))
+    function UpdateAimbot(Camera, DeltaTime)
+        if not Toggles.AimbotEnabled.Value then
+            return
+        end
+
+        local Head = FindTarget("Aimbot", { Camera.CFrame.Position })
+        if Head then
+            local Goal = CFrame.lookAt(Camera.CFrame.Position, Head.Position)
+            Camera.CFrame = Camera.CFrame:Lerp(Goal, SmoothingAlpha(DeltaTime, Options.AimbotSmoothness.Value))
+        end
     end
 end
 
 --// Triggerbot \\--
-local ReleaseTrigger
-local NextTriggerChange = 0
-local TriggerStatusText = "Ready"
-local LastTriggerPress = -math.huge
-local WatchedHumanoid, WatchedHealth
-local ShootOrder = Library.IsMobile and { "Game", "Virtual", "Mouse" } or { "Mouse", "Game", "Virtual" }
-local ShootIndex, ShootConfirmed, ShootTried = 1, false, 0
-local IsPanelOpen = false
+local TriggerStatusText, ShootOrder, ShootIndex, ShootConfirmed, IsPanelOpen, CollectMethods, LetGoOfTrigger
+local FindFighter, UpdateTriggerbot, ShootTried
+do
+    local ReleaseTrigger
+    local NextTriggerChange = 0
+    TriggerStatusText = "Ready"
+    local LastTriggerPress = -math.huge
+    local WatchedHumanoid, WatchedHealth
+    ShootOrder = Library.IsMobile and { "Game", "Virtual", "Mouse" } or { "Mouse", "Game", "Virtual" }
+    ShootIndex, ShootConfirmed, ShootTried = 1, false, 0
+    IsPanelOpen = false
 
-local function SetTriggerStatus(Text)
-    if TriggerStatusText ~= Text then
-        TriggerStatusText = Text
-        TriggerStatus:SetText(Text)
-    end
-end
-
--- Collects the functions of an object and of every class it inherits from.
-local function CollectMethods(Object)
-    local Methods = {}
-    local GetMetatable = getrawmetatable or getmetatable
-
-    for _ = 1, 8 do
-        if type(Object) ~= "table" then
-            break
+    local function SetTriggerStatus(Text)
+        if TriggerStatusText ~= Text then
+            TriggerStatusText = Text
+            TriggerStatus:SetText(Text)
         end
-        for Name, Value in next, Object do
-            if type(Name) == "string" and type(Value) == "function" and not Methods[Name] then
-                Methods[Name] = Value
+    end
+
+    -- Collects the functions of an object and of every class it inherits from.
+    function CollectMethods(Object)
+        local Methods = {}
+        local GetMetatable = getrawmetatable or getmetatable
+
+        for _ = 1, 8 do
+            if type(Object) ~= "table" then
+                break
             end
-        end
-        local Meta = GetMetatable(Object)
-        Object = type(Meta) == "table" and rawget(Meta, "__index") or nil
-    end
-
-    return Methods
-end
-
-local function FindShootMethods(Item)
-    local Start, Stop
-    for Name, Method in CollectMethods(Item) do
-        local Key = Name:lower()
-        if Key:find("shoot", 1, true) then
-            if Key:find("^start") then
-                Start = Method
-            elseif Key:find("^finish") or Key:find("^stop") or Key:find("^end") then
-                Stop = Method
+            for Name, Value in next, Object do
+                if type(Name) == "string" and type(Value) == "function" and not Methods[Name] then
+                    Methods[Name] = Value
+                end
             end
+            local Meta = GetMetatable(Object)
+            Object = type(Meta) == "table" and rawget(Meta, "__index") or nil
         end
-    end
-    return Start, Stop
-end
 
--- Each method presses the trigger and returns the function that lets go of it, or nil if it cannot be used.
-local ShootMethods = {}
-
-function ShootMethods.Game(Item)
-    local Start, Stop = FindShootMethods(Item)
-    if not Start or not Stop or not pcall(Start, Item) then
-        return nil
-    end
-    return function()
-        pcall(Stop, Item)
-    end
-end
-
-function ShootMethods.Mouse()
-    if not mouse1press or not mouse1release then
-        return nil
-    end
-    mouse1press()
-    return mouse1release
-end
-
-function ShootMethods.Virtual()
-    local Center = workspace.CurrentCamera.ViewportSize / 2
-    local function Send(IsDown)
-        return pcall(function()
-            game:GetService("VirtualInputManager"):SendMouseButtonEvent(Center.X, Center.Y, 0, IsDown, game, 0)
-        end)
+        return Methods
     end
 
-    if not Send(true) then
-        return nil
-    end
-    return function()
-        Send(false)
-    end
-end
-
-local function UseNextShootMethod()
-    ShootIndex = ShootIndex % #ShootOrder + 1
-    ShootConfirmed, ShootTried = false, 0
-end
-
-local function PressTrigger(Item)
-    for _ = 1, #ShootOrder do
-        local Release = ShootMethods[ShootOrder[ShootIndex]](Item)
-        if Release then
-            LastTriggerPress = os.clock()
-            return Release
-        end
-        UseNextShootMethod()
-    end
-    return nil
-end
-
-local function LetGoOfTrigger()
-    if ReleaseTrigger then
-        ReleaseTrigger()
-        ReleaseTrigger = nil
-        NextTriggerChange = os.clock() + TriggerSearch.PauseTime
-    end
-end
-
--- The enemy losing health right after a shot proves that the current way of shooting works.
-local function WatchDamage()
-    if WatchedHumanoid and WatchedHumanoid.Health < WatchedHealth then
-        WatchedHealth = WatchedHumanoid.Health
-        if os.clock() - LastTriggerPress <= TriggerSearch.DamageDelay then
-            ShootConfirmed = true
-        end
-    end
-end
-
-local function CountShootTime(Humanoid, DeltaTime)
-    if Humanoid ~= WatchedHumanoid or Humanoid.Health > WatchedHealth then
-        WatchedHumanoid, WatchedHealth = Humanoid, Humanoid.Health
-    end
-    if not ShootConfirmed then
-        ShootTried += DeltaTime
-        if ShootTried >= TriggerSearch.TryTime then
-            LetGoOfTrigger()
-            UseNextShootMethod()
-        end
-    end
-end
-
-local function FindFighter(Player)
-    local Loaded, Controller = pcall(GetController, RivalsAim.Fighter)
-    if not Loaded then
-        return nil
-    end
-
-    for _, Value in next, Controller do
-        if type(Value) == "table" then
-            if rawget(Value, "Player") == Player then
-                return Value
-            end
-            for Key, Inner in next, Value do
-                if type(Inner) == "table" and (Key == Player or rawget(Inner, "Player") == Player) then
-                    return Inner
+    local function FindShootMethods(Item)
+        local Start, Stop
+        for Name, Method in CollectMethods(Item) do
+            local Key = Name:lower()
+            if Key:find("shoot", 1, true) then
+                if Key:find("^start") then
+                    Start = Method
+                elseif Key:find("^finish") or Key:find("^stop") or Key:find("^end") then
+                    Stop = Method
                 end
             end
         end
+        return Start, Stop
     end
-    return nil
-end
 
-local function SimplifyName(Name)
-    return (Name:lower():gsub("%A", ""))
-end
+    -- Each method presses the trigger and returns the function that lets go of it, or nil if it cannot be used.
+    local ShootMethods = {}
 
--- The held weapon comes from the enemy's fighter. Without it, a model named after the weapon is looked for in
--- the enemy's character and among the view models that carry the enemy's name.
-local function IsHolding(Player, Character, Weapon)
-    local Fighter = FindFighter(Player)
-    local Item = Fighter and Fighter.EquippedItem
-    if type(Item) == "table" then
-        local Info = type(Item.Info) == "table" and Item.Info or {}
-        for _, Name in { Item.Name, Info.Name } do
-            if type(Name) == "string" then
-                return SimplifyName(Name) == Weapon
+    function ShootMethods.Game(Item)
+        local Start, Stop = FindShootMethods(Item)
+        if not Start or not Stop or not pcall(Start, Item) then
+            return nil
+        end
+        return function()
+            pcall(Stop, Item)
+        end
+    end
+
+    function ShootMethods.Mouse()
+        if not mouse1press or not mouse1release then
+            return nil
+        end
+        mouse1press()
+        return mouse1release
+    end
+
+    function ShootMethods.Virtual()
+        local Center = workspace.CurrentCamera.ViewportSize / 2
+        local function Send(IsDown)
+            return pcall(function()
+                game:GetService("VirtualInputManager"):SendMouseButtonEvent(Center.X, Center.Y, 0, IsDown, game, 0)
+            end)
+        end
+
+        if not Send(true) then
+            return nil
+        end
+        return function()
+            Send(false)
+        end
+    end
+
+    local function UseNextShootMethod()
+        ShootIndex = ShootIndex % #ShootOrder + 1
+        ShootConfirmed, ShootTried = false, 0
+    end
+
+    local function PressTrigger(Item)
+        for _ = 1, #ShootOrder do
+            local Release = ShootMethods[ShootOrder[ShootIndex]](Item)
+            if Release then
+                LastTriggerPress = os.clock()
+                return Release
+            end
+            UseNextShootMethod()
+        end
+        return nil
+    end
+
+    function LetGoOfTrigger()
+        if ReleaseTrigger then
+            ReleaseTrigger()
+            ReleaseTrigger = nil
+            NextTriggerChange = os.clock() + TriggerSearch.PauseTime
+        end
+    end
+
+    -- The enemy losing health right after a shot proves that the current way of shooting works.
+    local function WatchDamage()
+        if WatchedHumanoid and WatchedHumanoid.Health < WatchedHealth then
+            WatchedHealth = WatchedHumanoid.Health
+            if os.clock() - LastTriggerPress <= TriggerSearch.DamageDelay then
+                ShootConfirmed = true
             end
         end
     end
 
-    for _, Child in Character:GetChildren() do
-        if SimplifyName(Child.Name):find(Weapon, 1, true) then
-            return true
+    local function CountShootTime(Humanoid, DeltaTime)
+        if Humanoid ~= WatchedHumanoid or Humanoid.Health > WatchedHealth then
+            WatchedHumanoid, WatchedHealth = Humanoid, Humanoid.Health
+        end
+        if not ShootConfirmed then
+            ShootTried += DeltaTime
+            if ShootTried >= TriggerSearch.TryTime then
+                LetGoOfTrigger()
+                UseNextShootMethod()
+            end
         end
     end
-    local ViewModels = workspace:FindFirstChild(RivalsAim.ViewModels)
-    for _, Child in ViewModels and ViewModels:GetChildren() or {} do
-        if Child.Name:find(Player.Name, 1, true) and SimplifyName(Child.Name):find(Weapon, 1, true) then
-            return true
-        end
-    end
-    return false
-end
 
-local function GetPlayerFromPart(Part)
-    local Model = Part:FindFirstAncestorOfClass("Model")
-    while Model do
-        local Player = Players:GetPlayerFromCharacter(Model)
-        if Player then
-            return Player, Model
-        end
-        Model = Model:FindFirstAncestorOfClass("Model")
-    end
-    return nil
-end
-
--- What the crosshair is on. Hats and hair do not count, the ray goes on behind them.
-local function GetCrosshairTarget(Camera)
-    local Params = CreateSightParams()
-    local Ignored = Params.FilterDescendantsInstances
-
-    for _ = 1, TriggerSearch.MaxSkippedParts do
-        local Hit = workspace:Raycast(Camera.CFrame.Position, Camera.CFrame.LookVector * TriggerSearch.Range, Params)
-        if not Hit then
+    function FindFighter(Player)
+        local Loaded, Controller = pcall(GetController, RivalsAim.Fighter)
+        if not Loaded then
             return nil
         end
 
-        local Player, Character = GetPlayerFromPart(Hit.Instance)
-        if not Player then
-            return nil
-        elseif not Hit.Instance:FindFirstAncestorOfClass("Accessory") then
-            return Player, Character, Hit.Instance
+        for _, Value in next, Controller do
+            if type(Value) == "table" then
+                if rawget(Value, "Player") == Player then
+                    return Value
+                end
+                for Key, Inner in next, Value do
+                    if type(Inner) == "table" and (Key == Player or rawget(Inner, "Player") == Player) then
+                        return Inner
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    local function SimplifyName(Name)
+        return (Name:lower():gsub("%A", ""))
+    end
+
+    -- The held weapon comes from the enemy's fighter. Without it, a model named after the weapon is looked for in
+    -- the enemy's character and among the view models that carry the enemy's name.
+    local function IsHolding(Player, Character, Weapon)
+        local Fighter = FindFighter(Player)
+        local Item = Fighter and Fighter.EquippedItem
+        if type(Item) == "table" then
+            local Info = type(Item.Info) == "table" and Item.Info or {}
+            for _, Name in { Item.Name, Info.Name } do
+                if type(Name) == "string" then
+                    return SimplifyName(Name) == Weapon
+                end
+            end
         end
 
-        table.insert(Ignored, Hit.Instance)
-        Params.FilterDescendantsInstances = Ignored
-    end
-    return nil
-end
-
--- Returns the reason to hold fire, or nil, the hit area and the enemy's humanoid when the shot is good.
-local function CheckTriggerTarget(Camera)
-    local Player, Character, Part = GetCrosshairTarget(Camera)
-    if not Player or not GetLivingCharacter(Player) then
-        return "Ready"
-    end
-
-    local Members, DuelReadable = GetDuelMembers()
-    local Relation = GetRelation(Player, Members, DuelReadable)
-    if not Relation or (Toggles.TriggerTeamCheck.Value and Relation ~= "Enemy") then
-        return Relation == "Teammate" and "Teammate, not shooting" or "Ready"
-    end
-
-    if Toggles.TriggerAntiKatana.Value and IsHolding(Player, Character, TriggerSearch.Katana) then
-        return "Katana, not shooting"
-    end
-    if Toggles.TriggerAntiShield.Value and IsHolding(Player, Character, TriggerSearch.RiotShield) then
-        local Root = Character.HumanoidRootPart
-        if Root.CFrame.LookVector:Dot(Camera.CFrame.Position - Root.Position) > 0 then
-            return "Riot Shield, not shooting"
+        for _, Child in Character:GetChildren() do
+            if SimplifyName(Child.Name):find(Weapon, 1, true) then
+                return true
+            end
         end
+        local ViewModels = workspace:FindFirstChild(RivalsAim.ViewModels)
+        for _, Child in ViewModels and ViewModels:GetChildren() or {} do
+            if Child.Name:find(Player.Name, 1, true) and SimplifyName(Child.Name):find(Weapon, 1, true) then
+                return true
+            end
+        end
+        return false
     end
 
-    local IsHead = SimplifyName(Part.Name):find("head", 1, true) ~= nil
-    return nil, IsHead and "head" or "body", Character:FindFirstChildOfClass("Humanoid")
-end
-
-local function UpdateTriggerbot(Camera, DeltaTime)
-    if not Toggles.TriggerEnabled.Value or Library.Toggled or IsPanelOpen or not GetLivingCharacter(LocalPlayer)
-        or (not Library.IsMobile and isrbxactive and not isrbxactive()) then
-        LetGoOfTrigger()
-        return
+    local function GetPlayerFromPart(Part)
+        local Model = Part:FindFirstAncestorOfClass("Model")
+        while Model do
+            local Player = Players:GetPlayerFromCharacter(Model)
+            if Player then
+                return Player, Model
+            end
+            Model = Model:FindFirstAncestorOfClass("Model")
+        end
+        return nil
     end
 
-    local Loaded, Controller = pcall(GetController, RivalsAim.Fighter)
-    if not Loaded then
-        Library:Notify("Triggerbot is off: " .. tostring(Controller), 8)
-        Toggles.TriggerEnabled:SetValue(false)
-        return
+    -- What the crosshair is on. Hats and hair do not count, the ray goes on behind them.
+    local function GetCrosshairTarget(Camera)
+        local Params = CreateSightParams()
+        local Ignored = Params.FilterDescendantsInstances
+
+        for _ = 1, TriggerSearch.MaxSkippedParts do
+            local Hit = workspace:Raycast(Camera.CFrame.Position, Camera.CFrame.LookVector * TriggerSearch.Range, Params)
+            if not Hit then
+                return nil
+            end
+
+            local Player, Character = GetPlayerFromPart(Hit.Instance)
+            if not Player then
+                return nil
+            elseif not Hit.Instance:FindFirstAncestorOfClass("Accessory") then
+                return Player, Character, Hit.Instance
+            end
+
+            table.insert(Ignored, Hit.Instance)
+            Params.FilterDescendantsInstances = Ignored
+        end
+        return nil
     end
 
-    local Fighter = Controller.LocalFighter
-    if type(Fighter) ~= "table" or not IsHoldingGun(Fighter) then
-        LetGoOfTrigger()
-        SetTriggerStatus("Waiting for a gun")
-        return
+    -- Returns the reason to hold fire, or nil, the hit area and the enemy's humanoid when the shot is good.
+    local function CheckTriggerTarget(Camera)
+        local Player, Character, Part = GetCrosshairTarget(Camera)
+        if not Player or not GetLivingCharacter(Player) then
+            return "Ready"
+        end
+
+        local Members, DuelReadable = GetDuelMembers()
+        local Relation = GetRelation(Player, Members, DuelReadable)
+        if not Relation or (Toggles.TriggerTeamCheck.Value and Relation ~= "Enemy") then
+            return Relation == "Teammate" and "Teammate, not shooting" or "Ready"
+        end
+
+        if Toggles.TriggerAntiKatana.Value and IsHolding(Player, Character, TriggerSearch.Katana) then
+            return "Katana, not shooting"
+        end
+        if Toggles.TriggerAntiShield.Value and IsHolding(Player, Character, TriggerSearch.RiotShield) then
+            local Root = Character.HumanoidRootPart
+            if Root.CFrame.LookVector:Dot(Camera.CFrame.Position - Root.Position) > 0 then
+                return "Riot Shield, not shooting"
+            end
+        end
+
+        local IsHead = SimplifyName(Part.Name):find("head", 1, true) ~= nil
+        return nil, IsHead and "head" or "body", Character:FindFirstChildOfClass("Humanoid")
     end
 
-    WatchDamage()
-    local HoldFire, Area, Humanoid = CheckTriggerTarget(Camera)
-    SetTriggerStatus(HoldFire or "Shooting the " .. Area)
-    if not HoldFire then
-        CountShootTime(Humanoid, DeltaTime)
-    end
-
-    if ReleaseTrigger then
-        if HoldFire or os.clock() >= NextTriggerChange then
+    function UpdateTriggerbot(Camera, DeltaTime)
+        if not Toggles.TriggerEnabled.Value or Library.Toggled or IsPanelOpen or not GetLivingCharacter(LocalPlayer)
+            or (not Library.IsMobile and isrbxactive and not isrbxactive()) then
             LetGoOfTrigger()
+            return
         end
-    elseif not HoldFire and os.clock() >= NextTriggerChange then
-        ReleaseTrigger = PressTrigger(Fighter.EquippedItem)
-        NextTriggerChange = os.clock() + TriggerSearch.HoldTime
-        if not ReleaseTrigger then
-            SetTriggerStatus("This executor cannot shoot for you")
+
+        local Loaded, Controller = pcall(GetController, RivalsAim.Fighter)
+        if not Loaded then
+            Library:Notify("Triggerbot is off: " .. tostring(Controller), 8)
+            Toggles.TriggerEnabled:SetValue(false)
+            return
+        end
+
+        local Fighter = Controller.LocalFighter
+        if type(Fighter) ~= "table" or not IsHoldingGun(Fighter) then
+            LetGoOfTrigger()
+            SetTriggerStatus("Waiting for a gun")
+            return
+        end
+
+        WatchDamage()
+        local HoldFire, Area, Humanoid = CheckTriggerTarget(Camera)
+        SetTriggerStatus(HoldFire or "Shooting the " .. Area)
+        if not HoldFire then
+            CountShootTime(Humanoid, DeltaTime)
+        end
+
+        if ReleaseTrigger then
+            if HoldFire or os.clock() >= NextTriggerChange then
+                LetGoOfTrigger()
+            end
+        elseif not HoldFire and os.clock() >= NextTriggerChange then
+            ReleaseTrigger = PressTrigger(Fighter.EquippedItem)
+            NextTriggerChange = os.clock() + TriggerSearch.HoldTime
+            if not ReleaseTrigger then
+                SetTriggerStatus("This executor cannot shoot for you")
+            end
         end
     end
-end
 
-Toggles.TriggerEnabled:OnChanged(function()
-    LetGoOfTrigger()
-    SetTriggerStatus("Ready")
-end)
+    Toggles.TriggerEnabled:OnChanged(function()
+        LetGoOfTrigger()
+        SetTriggerStatus("Ready")
+    end)
+end
 
 --// FOV circles \\--
--- DeviceSafeInsets gives the overlay the same origin as Camera:WorldToViewportPoint.
-local FovGui = Instance.new("ScreenGui")
-FovGui.Name = "FovCircles"
-FovGui.ResetOnSpawn = false
-FovGui.DisplayOrder = 1
-FovGui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
-ParentGui(FovGui)
+do
+    -- DeviceSafeInsets gives the overlay the same origin as Camera:WorldToViewportPoint.
+    local FovGui = Instance.new("ScreenGui")
+    FovGui.Name = "FovCircles"
+    FovGui.ResetOnSpawn = false
+    FovGui.DisplayOrder = 1
+    FovGui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+    ParentGui(FovGui)
 
-local function CreateCircle()
-    local Circle = Instance.new("Frame")
-    Circle.AnchorPoint = Vector2.new(0.5, 0.5)
-    Circle.Position = UDim2.fromScale(0.5, 0.5)
-    Circle.BorderSizePixel = 0
-    Circle.Visible = false
-    Circle.Parent = FovGui
+    local function CreateCircle()
+        local Circle = Instance.new("Frame")
+        Circle.AnchorPoint = Vector2.new(0.5, 0.5)
+        Circle.Position = UDim2.fromScale(0.5, 0.5)
+        Circle.BorderSizePixel = 0
+        Circle.Visible = false
+        Circle.Parent = FovGui
 
-    local Corner = Instance.new("UICorner")
-    Corner.CornerRadius = UDim.new(1, 0)
-    Corner.Parent = Circle
+        local Corner = Instance.new("UICorner")
+        Corner.CornerRadius = UDim.new(1, 0)
+        Corner.Parent = Circle
 
-    local Outline = Instance.new("UIStroke")
-    Outline.Thickness = 1
-    Outline.Parent = Circle
+        local Outline = Instance.new("UIStroke")
+        Outline.Thickness = 1
+        Outline.Parent = Circle
 
-    return { Frame = Circle, Outline = Outline }
-end
-
-local Circles = { Silent = CreateCircle(), Aimbot = CreateCircle() }
-
-local function UpdateCircles()
-    for Prefix, Circle in Circles do
-        Circle.Frame.Visible = Toggles[Prefix .. "Enabled"].Value and Toggles[Prefix .. "ShowFov"].Value
-        if Circle.Frame.Visible then
-            local Diameter = Options[Prefix .. "Radius"].Value * 2
-            Circle.Frame.Size = UDim2.fromOffset(Diameter, Diameter)
-            Circle.Frame.BackgroundColor3 = Options[Prefix .. "FillColor"].Value
-            Circle.Frame.BackgroundTransparency = Toggles[Prefix .. "FillFov"].Value
-                and Options[Prefix .. "FillTransparency"].Value / 100 or 1
-            Circle.Outline.Color = Options[Prefix .. "FovColor"].Value
-        end
-    end
-end
-
--- Runs right after the game's camera script, so the aimbot has the last word on the camera.
-local AimBinding = Config.Title .. "Aim"
-RunService:BindToRenderStep(AimBinding, Enum.RenderPriority.Camera.Value + 1, function(DeltaTime)
-    UpdateSilentAim()
-    UpdateAimbot(workspace.CurrentCamera, DeltaTime)
-    UpdateTriggerbot(workspace.CurrentCamera, DeltaTime)
-    UpdateCircles()
-end)
-
-Library:OnUnload(function()
-    RunService:UnbindFromRenderStep(AimBinding)
-    LetGoOfTrigger()
-    StopSilentAim()
-    FovGui:Destroy()
-end)
-
---// Visuals tab \\--
-local HandsBox = Tabs.Visuals:AddLeftGroupbox("Hands")
-
-HandsBox:AddToggle("HandsEnabled", {
-    Text = "Valorant hands",
-    Tooltip = "Replaces the first-person arms, only you can see it",
-    Default = false,
-})
-
-local HandsInfo = HandsBox:AddDependencyBox()
-local HandsStatus = HandsInfo:AddLabel("Loading...", true)
-HandsInfo:SetupDependencies({ { Toggles.HandsEnabled, true } })
-
-local GunBox = Tabs.Visuals:AddLeftGroupbox("Gun type")
-
-GunBox:AddToggle("GunStyleEnabled", {
-    Text = "Gun type",
-    Tooltip = "Changes the gun in your hands, works with any skin",
-    Default = false,
-})
-
-local GunOptions = GunBox:AddDependencyBox()
-GunOptions:AddDropdown("GunMaterial", {
-    Text = "Type",
-    Values = {
-        "ForceField", "Neon", "Glass", "SmoothPlastic", "Plastic", "Metal", "CorrodedMetal", "DiamondPlate", "Foil",
-        "Ice", "Marble", "Granite", "Slate", "Concrete", "Brick", "Wood", "WoodPlanks", "Fabric", "Sand", "Grass",
-    },
-    Default = 1,
-})
-GunOptions:AddLabel("Color"):AddColorPicker("GunColor", {
-    Title = "Gun color",
-    Default = Color3.fromRGB(170, 0, 255),
-})
-GunOptions:AddSlider("GunTransparency", {
-    Text = "Transparency",
-    Default = 0,
-    Min = 0,
-    Max = 100,
-    Rounding = 0,
-    Suffix = "%",
-})
-GunOptions:SetupDependencies({ { Toggles.GunStyleEnabled, true } })
-
-local SkinBox = Tabs.Visuals:AddLeftGroupbox("Skin changer")
-
-SkinBox:AddToggle("SkinsEnabled", {
-    Text = "Skin changer",
-    Tooltip = "All skins for every gun, only you can see them",
-    Default = false,
-})
-
-local SkinOptions = SkinBox:AddDependencyBox()
-
---// Arm finder \\--
-local ArmParts = {}
-local ArmConnections = {}
-
-local function WatchPart(Instance)
-    if Instance:IsA("BasePart") then
-        local Key = Instance.Name:lower():gsub("%A", "")
-        ArmParts[Instance] = ArmSearch.Names[Key]
-    end
-end
-
-local function StartArmFinder()
-    ArmConnections = {
-        workspace.DescendantAdded:Connect(WatchPart),
-        workspace.DescendantRemoving:Connect(function(Instance)
-            ArmParts[Instance] = nil
-        end),
-    }
-    for _, Instance in workspace:GetDescendants() do
-        WatchPart(Instance)
-    end
-end
-
-local function StopArmFinder()
-    for _, Connection in ArmConnections do
-        Connection:Disconnect()
-    end
-    table.clear(ArmConnections)
-    table.clear(ArmParts)
-end
-
-local function GetModel(Part)
-    return Part:FindFirstAncestorOfClass("Model") or Part.Parent
-end
-
--- The game's view model folder wins over anything else nearby, such as a dummy standing next to the player.
-local function FindArms(CameraPosition)
-    local ViewModels = workspace:FindFirstChild(RivalsAim.ViewModels)
-    local Best, BestDistance, BestInFolder = nil, math.huge, false
-    local Groups = {}
-
-    for Part, Side in ArmParts do
-        local Model = GetModel(Part)
-        local Distance = (Part.Position - CameraPosition).Magnitude
-        if not Model or Players:GetPlayerFromCharacter(Model) or not (Distance <= ArmSearch.MaxDistance) then
-            continue
-        end
-
-        local Group = Groups[Model] or {}
-        Groups[Model] = Group
-        Group[Side] = Part
-
-        local InFolder = ViewModels ~= nil and Part:IsDescendantOf(ViewModels)
-        if (InFolder and not BestInFolder) or (InFolder == BestInFolder and Distance < BestDistance) then
-            Best, BestDistance, BestInFolder = Group, Distance, InFolder
-        end
+        return { Frame = Circle, Outline = Outline }
     end
 
-    return Best or {}
-end
+    local Circles = { Silent = CreateCircle(), Aimbot = CreateCircle() }
 
-local function DescribeNearbyParts()
-    local CameraFrame = workspace.CurrentCamera.CFrame
-    local Nearby, Models = {}, {}
-
-    for _, Part in workspace:GetDescendants() do
-        local Distance = Part:IsA("BasePart") and (Part.Position - CameraFrame.Position).Magnitude
-        if Distance and Distance <= ArmSearch.MaxDistance and not Players:GetPlayerFromCharacter(GetModel(Part)) then
-            table.insert(Nearby, { Part = Part, Distance = Distance })
-        end
-    end
-    table.sort(Nearby, function(A, B)
-        return A.Distance < B.Distance
-    end)
-
-    local Lines = { ("PlaceId %s, PlaceVersion %s"):format(tostring(game.PlaceId), tostring(game.PlaceVersion)) }
-    for Index = 1, math.min(#Nearby, 150) do
-        local Part = Nearby[Index].Part
-        local Offset = CameraFrame:PointToObjectSpace(Part.Position)
-        table.insert(Lines, ("%s | %s | size %s | from camera %s | transparency %.2f"):format(
-            Part:GetFullName(), Part.ClassName, tostring(Part.Size), tostring(Offset), Part.Transparency))
-
-        local Model = GetModel(Part)
-        if Model ~= workspace and not table.find(Models, Model) and #Models < 5 then
-            table.insert(Models, Model)
-        end
-    end
-
-    for _, Model in Models do
-        table.insert(Lines, "Rig of " .. Model:GetFullName())
-        for _, Joint in Model:GetDescendants() do
-            if #Lines >= 500 then
-                break
-            elseif Joint:IsA("Motor6D") or Joint:IsA("Weld") then
-                table.insert(Lines, ("  %s %s: %s to %s"):format(
-                    Joint.ClassName, Joint.Name, tostring(Joint.Part0), tostring(Joint.Part1)))
-            elseif Joint:IsA("Bone") or Joint:IsA("SpecialMesh") or Joint:IsA("Animator") then
-                table.insert(Lines, ("  %s %s in %s"):format(Joint.ClassName, Joint.Name, Joint.Parent.Name))
+    local function UpdateCircles()
+        for Prefix, Circle in Circles do
+            Circle.Frame.Visible = Toggles[Prefix .. "Enabled"].Value and Toggles[Prefix .. "ShowFov"].Value
+            if Circle.Frame.Visible then
+                local Diameter = Options[Prefix .. "Radius"].Value * 2
+                Circle.Frame.Size = UDim2.fromOffset(Diameter, Diameter)
+                Circle.Frame.BackgroundColor3 = Options[Prefix .. "FillColor"].Value
+                Circle.Frame.BackgroundTransparency = Toggles[Prefix .. "FillFov"].Value
+                    and Options[Prefix .. "FillTransparency"].Value / 100 or 1
+                Circle.Outline.Color = Options[Prefix .. "FovColor"].Value
             end
         end
     end
 
-    return table.concat(Lines, "\n")
+    -- Runs right after the game's camera script, so the aimbot has the last word on the camera.
+    local AimBinding = Config.Title .. "Aim"
+    RunService:BindToRenderStep(AimBinding, Enum.RenderPriority.Camera.Value + 1, function(DeltaTime)
+        UpdateSilentAim()
+        UpdateAimbot(workspace.CurrentCamera, DeltaTime)
+        UpdateTriggerbot(workspace.CurrentCamera, DeltaTime)
+        UpdateCircles()
+    end)
+
+    Library:OnUnload(function()
+        RunService:UnbindFromRenderStep(AimBinding)
+        LetGoOfTrigger()
+        StopSilentAim()
+        FovGui:Destroy()
+    end)
+end
+
+--// Visuals tab \\--
+local HandsStatus, SkinOptions
+do
+    local HandsBox = Tabs.Visuals:AddLeftGroupbox("Hands")
+
+    HandsBox:AddToggle("HandsEnabled", {
+        Text = "Valorant hands",
+        Tooltip = "Replaces the first-person arms, only you can see it",
+        Default = false,
+    })
+
+    local HandsInfo = HandsBox:AddDependencyBox()
+    HandsStatus = HandsInfo:AddLabel("Loading...", true)
+    HandsInfo:SetupDependencies({ { Toggles.HandsEnabled, true } })
+
+    local GunBox = Tabs.Visuals:AddLeftGroupbox("Gun type")
+
+    GunBox:AddToggle("GunStyleEnabled", {
+        Text = "Gun type",
+        Tooltip = "Changes the gun in your hands, works with any skin",
+        Default = false,
+    })
+
+    local GunOptions = GunBox:AddDependencyBox()
+    GunOptions:AddDropdown("GunMaterial", {
+        Text = "Type",
+        Values = {
+            "ForceField", "Neon", "Glass", "SmoothPlastic", "Plastic", "Metal", "CorrodedMetal", "DiamondPlate", "Foil",
+            "Ice", "Marble", "Granite", "Slate", "Concrete", "Brick", "Wood", "WoodPlanks", "Fabric", "Sand", "Grass",
+        },
+        Default = 1,
+    })
+    GunOptions:AddLabel("Color"):AddColorPicker("GunColor", {
+        Title = "Gun color",
+        Default = Color3.fromRGB(170, 0, 255),
+    })
+    GunOptions:AddSlider("GunTransparency", {
+        Text = "Transparency",
+        Default = 0,
+        Min = 0,
+        Max = 100,
+        Rounding = 0,
+        Suffix = "%",
+    })
+    GunOptions:SetupDependencies({ { Toggles.GunStyleEnabled, true } })
+
+    local SkinBox = Tabs.Visuals:AddLeftGroupbox("Skin changer")
+
+    SkinBox:AddToggle("SkinsEnabled", {
+        Text = "Skin changer",
+        Tooltip = "All skins for every gun, only you can see them",
+        Default = false,
+    })
+
+    SkinOptions = SkinBox:AddDependencyBox()
+end
+
+--// Arm finder \\--
+local ArmParts, StartArmFinder, StopArmFinder, GetModel, FindArms, DescribeNearbyParts
+do
+    ArmParts = {}
+    local ArmConnections = {}
+
+    local function WatchPart(Instance)
+        if Instance:IsA("BasePart") then
+            local Key = Instance.Name:lower():gsub("%A", "")
+            ArmParts[Instance] = ArmSearch.Names[Key]
+        end
+    end
+
+    function StartArmFinder()
+        ArmConnections = {
+            workspace.DescendantAdded:Connect(WatchPart),
+            workspace.DescendantRemoving:Connect(function(Instance)
+                ArmParts[Instance] = nil
+            end),
+        }
+        for _, Instance in workspace:GetDescendants() do
+            WatchPart(Instance)
+        end
+    end
+
+    function StopArmFinder()
+        for _, Connection in ArmConnections do
+            Connection:Disconnect()
+        end
+        table.clear(ArmConnections)
+        table.clear(ArmParts)
+    end
+
+    function GetModel(Part)
+        return Part:FindFirstAncestorOfClass("Model") or Part.Parent
+    end
+
+    -- The game's view model folder wins over anything else nearby, such as a dummy standing next to the player.
+    function FindArms(CameraPosition)
+        local ViewModels = workspace:FindFirstChild(RivalsAim.ViewModels)
+        local Best, BestDistance, BestInFolder = nil, math.huge, false
+        local Groups = {}
+
+        for Part, Side in ArmParts do
+            local Model = GetModel(Part)
+            local Distance = (Part.Position - CameraPosition).Magnitude
+            if not Model or Players:GetPlayerFromCharacter(Model) or not (Distance <= ArmSearch.MaxDistance) then
+                continue
+            end
+
+            local Group = Groups[Model] or {}
+            Groups[Model] = Group
+            Group[Side] = Part
+
+            local InFolder = ViewModels ~= nil and Part:IsDescendantOf(ViewModels)
+            if (InFolder and not BestInFolder) or (InFolder == BestInFolder and Distance < BestDistance) then
+                Best, BestDistance, BestInFolder = Group, Distance, InFolder
+            end
+        end
+
+        return Best or {}
+    end
+
+    function DescribeNearbyParts()
+        local CameraFrame = workspace.CurrentCamera.CFrame
+        local Nearby, Models = {}, {}
+
+        for _, Part in workspace:GetDescendants() do
+            local Distance = Part:IsA("BasePart") and (Part.Position - CameraFrame.Position).Magnitude
+            if Distance and Distance <= ArmSearch.MaxDistance and not Players:GetPlayerFromCharacter(GetModel(Part)) then
+                table.insert(Nearby, { Part = Part, Distance = Distance })
+            end
+        end
+        table.sort(Nearby, function(A, B)
+            return A.Distance < B.Distance
+        end)
+
+        local Lines = { ("PlaceId %s, PlaceVersion %s"):format(tostring(game.PlaceId), tostring(game.PlaceVersion)) }
+        for Index = 1, math.min(#Nearby, 150) do
+            local Part = Nearby[Index].Part
+            local Offset = CameraFrame:PointToObjectSpace(Part.Position)
+            table.insert(Lines, ("%s | %s | size %s | from camera %s | transparency %.2f"):format(
+                Part:GetFullName(), Part.ClassName, tostring(Part.Size), tostring(Offset), Part.Transparency))
+
+            local Model = GetModel(Part)
+            if Model ~= workspace and not table.find(Models, Model) and #Models < 5 then
+                table.insert(Models, Model)
+            end
+        end
+
+        for _, Model in Models do
+            table.insert(Lines, "Rig of " .. Model:GetFullName())
+            for _, Joint in Model:GetDescendants() do
+                if #Lines >= 500 then
+                    break
+                elseif Joint:IsA("Motor6D") or Joint:IsA("Weld") then
+                    table.insert(Lines, ("  %s %s: %s to %s"):format(
+                        Joint.ClassName, Joint.Name, tostring(Joint.Part0), tostring(Joint.Part1)))
+                elseif Joint:IsA("Bone") or Joint:IsA("SpecialMesh") or Joint:IsA("Animator") then
+                    table.insert(Lines, ("  %s %s in %s"):format(Joint.ClassName, Joint.Name, Joint.Parent.Name))
+                end
+            end
+        end
+
+        return table.concat(Lines, "\n")
+    end
 end
 
 --// First-person view \\--
-local ViewBinding = Config.Title .. "View"
-local ViewUsers = {}
-local CurrentArms = {}
-local LastArmSearch = 0
-local ArmsMissingSince
-local MissingArmsDelay = 5
+local CurrentArms, SetViewUser
+do
+    local ViewBinding = Config.Title .. "View"
+    local ViewUsers = {}
+    CurrentArms = {}
+    local LastArmSearch = 0
+    local ArmsMissingSince
+    local MissingArmsDelay = 5
 
-local function WarnAboutMissingArms()
-    if next(CurrentArms) or ArmsMissingSince == false then
-        ArmsMissingSince = false
-        return
+    local function WarnAboutMissingArms()
+        if next(CurrentArms) or ArmsMissingSince == false then
+            ArmsMissingSince = false
+            return
+        end
+
+        ArmsMissingSince = ArmsMissingSince or os.clock()
+        if os.clock() - ArmsMissingSince >= MissingArmsDelay then
+            ArmsMissingSince = false
+            Library:Notify("No first-person arms found yet. Hold a weapon, then use Copy debug info in Settings", 8)
+        end
     end
 
-    ArmsMissingSince = ArmsMissingSince or os.clock()
-    if os.clock() - ArmsMissingSince >= MissingArmsDelay then
-        ArmsMissingSince = false
-        Library:Notify("No first-person arms found yet. Hold a weapon, then use Copy debug info in Settings", 8)
-    end
-end
+    local function UpdateView()
+        local Camera = workspace.CurrentCamera
+        if os.clock() - LastArmSearch >= ArmSearch.Interval then
+            LastArmSearch = os.clock()
+            CurrentArms = FindArms(Camera.CFrame.Position)
+            WarnAboutMissingArms()
+        end
 
-local function UpdateView()
-    local Camera = workspace.CurrentCamera
-    if os.clock() - LastArmSearch >= ArmSearch.Interval then
-        LastArmSearch = os.clock()
-        CurrentArms = FindArms(Camera.CFrame.Position)
-        WarnAboutMissingArms()
+        for _, Update in ViewUsers do
+            Update(Camera)
+        end
     end
 
-    for _, Update in ViewUsers do
-        Update(Camera)
-    end
-end
+    -- The hands and the gun look share one arm search, which only runs while at least one of them is on.
+    function SetViewUser(Name, Update)
+        local WasActive = next(ViewUsers) ~= nil
+        ViewUsers[Name] = Update
+        local IsActive = next(ViewUsers) ~= nil
 
--- The hands and the gun look share one arm search, which only runs while at least one of them is on.
-local function SetViewUser(Name, Update)
-    local WasActive = next(ViewUsers) ~= nil
-    ViewUsers[Name] = Update
-    local IsActive = next(ViewUsers) ~= nil
-
-    if IsActive and not WasActive then
-        StartArmFinder()
-        -- After every other render step, so the hands copy the finished pose of this frame.
-        RunService:BindToRenderStep(ViewBinding, Enum.RenderPriority.Last.Value + 1, UpdateView)
-    elseif WasActive and not IsActive then
-        RunService:UnbindFromRenderStep(ViewBinding)
-        StopArmFinder()
-        CurrentArms = {}
-        LastArmSearch = 0
-        ArmsMissingSince = nil
+        if IsActive and not WasActive then
+            StartArmFinder()
+            -- After every other render step, so the hands copy the finished pose of this frame.
+            RunService:BindToRenderStep(ViewBinding, Enum.RenderPriority.Last.Value + 1, UpdateView)
+        elseif WasActive and not IsActive then
+            RunService:UnbindFromRenderStep(ViewBinding)
+            StopArmFinder()
+            CurrentArms = {}
+            LastArmSearch = 0
+            ArmsMissingSince = nil
+        end
     end
 end
 
 --// Valorant hands \\--
-local HandModel
-local HandMeshProblem
-local HandParts = {}
-local HiddenArms = {}
-local VisibleArms = setmetatable({}, { __mode = "k" })
-local WedgeThickness = 0.004
-local RebuildTolerance = 0.05
-local HandEnds = setmetatable({}, { __mode = "k" })
+local HandMeshProblem, HandsStatusText
+do
+    local HandModel
+    local HandParts = {}
+    local HiddenArms = {}
+    local VisibleArms = setmetatable({}, { __mode = "k" })
+    local WedgeThickness = 0.004
+    local RebuildTolerance = 0.05
+    local HandEnds = setmetatable({}, { __mode = "k" })
 
-local function DownloadHandFile(Name)
-    local Path = HandAssets.Folder .. "/" .. Name
-    local Size = HandAssets.Sizes[Name]
+    local function DownloadHandFile(Name)
+        local Path = HandAssets.Folder .. "/" .. Name
+        local Size = HandAssets.Sizes[Name]
 
-    if not isfile(Path) or #readfile(Path) ~= Size then
-        local Source = game:HttpGet(HandAssets.Url .. Name)
-        if #Source ~= Size then
-            error(("%s downloaded as %d bytes instead of %d"):format(Name, #Source, Size), 0)
+        if not isfile(Path) or #readfile(Path) ~= Size then
+            local Source = game:HttpGet(HandAssets.Url .. Name)
+            if #Source ~= Size then
+                error(("%s downloaded as %d bytes instead of %d"):format(Name, #Source, Size), 0)
+            end
+            writefile(Path, Source)
         end
-        writefile(Path, Source)
+
+        return getcustomasset(Path)
     end
 
-    return getcustomasset(Path)
-end
-
-local function LoadHandMeshes()
-    if not HasFileSystem or not getcustomasset then
-        error("this executor has no file functions or getcustomasset", 0)
-    end
-
-    for _, Folder in { Config.Folder, HandAssets.Folder } do
-        if not isfolder(Folder) then
-            makefolder(Folder)
+    local function LoadHandMeshes()
+        if not HasFileSystem or not getcustomasset then
+            error("this executor has no file functions or getcustomasset", 0)
         end
-    end
 
-    local Ids, Meshes = {}, {}
-    for Name in HandAssets.Sizes do
-        Ids[Name] = DownloadHandFile(Name)
-    end
-    for Name, Id in Ids do
-        if Name ~= HandAssets.Texture then
-            local Mesh = Instance.new("SpecialMesh")
-            Mesh.MeshType = Enum.MeshType.FileMesh
-            Mesh.MeshId = Id
-            Mesh.TextureId = Ids[HandAssets.Texture]
-            table.insert(Meshes, Mesh)
-        end
-    end
-
-    -- Only a confirmed success counts. Some executors hand out an id that Roblox then never loads.
-    local Confirmed, Problem = 0, nil
-    ContentProvider:PreloadAsync(Meshes, function(ContentId, Status)
-        if Status == Enum.AssetFetchStatus.Success then
-            Confirmed += 1
-        else
-            Problem = ("Roblox could not load %s (%s)"):format(tostring(ContentId), Status.Name)
-        end
-    end)
-    if Problem or Confirmed == 0 then
-        error(Problem or "Roblox did not confirm the mesh files", 0)
-    end
-
-    return { Kind = "Mesh", Ids = Ids }
-end
-
-local function LoadHandTriangles()
-    local Data = HttpService:JSONDecode(game:HttpGet(HandAssets.Url .. HandAssets.LowPoly))
-    if type(Data) ~= "table" or type(Data.Vertices) ~= "table" or type(Data.Triangles) ~= "table"
-        or type(Data.Colors) ~= "table" or #Data.Colors == 0 or #Data.Triangles ~= #Data.Colors * 3 then
-        error("the simple hand model is damaged", 0)
-    end
-    return { Kind = "Parts", Data = Data }
-end
-
-local function CreateHiddenPart(ClassName)
-    local Part = Instance.new(ClassName)
-    Part.CanCollide = false
-    Part.CanQuery = false
-    Part.CanTouch = false
-    Part.CastShadow = false
-    return Part
-end
-
-local function CreateMeshHand(Side, Scale)
-    local Part = CreateHiddenPart("Part")
-    Part.Name = "ValorantHand" .. Side
-    Part.Anchored = true
-    Part.Size = Vector3.new(Scale / 4, Scale, Scale / 4)
-
-    local Mesh = Instance.new("SpecialMesh")
-    Mesh.MeshType = Enum.MeshType.FileMesh
-    Mesh.MeshId = HandModel.Ids[("jett_%s_grip.mesh"):format(Side:lower())]
-    Mesh.TextureId = HandModel.Ids[HandAssets.Texture]
-    Mesh.Scale = Vector3.new(Scale, Scale, Scale)
-    Mesh.Parent = Part
-
-    return { Root = Part, Scale = Scale, Visible = { Part } }
-end
-
--- Any triangle is two right-angled ones, and a thin wedge part is a right-angled triangle.
--- Returns the local frame and size of both wedges.
-local function SplitTriangle(A, B, C, Thickness)
-    local AB, AC, BC = B - A, C - A, C - B
-    local LengthAB, LengthAC, LengthBC = AB:Dot(AB), AC:Dot(AC), BC:Dot(BC)
-    if LengthAB > LengthAC and LengthAB > LengthBC then
-        A, C = C, A
-    elseif LengthAC > LengthBC and LengthAC > LengthAB then
-        A, B = B, A
-    end
-    AB, AC, BC = B - A, C - A, C - B
-
-    local Right = AC:Cross(AB).Unit
-    local Up = BC:Cross(Right).Unit
-    local Back = BC.Unit
-    local Height = math.abs(AB:Dot(Up))
-
-    return {
-        {
-            Frame = CFrame.fromMatrix((A + B) / 2, Right, Up, Back),
-            Size = Vector3.new(Thickness, Height, math.abs(AB:Dot(Back))),
-        },
-        {
-            Frame = CFrame.fromMatrix((A + C) / 2, -Right, Up, -Back),
-            Size = Vector3.new(Thickness, Height, math.abs(AC:Dot(Back))),
-        },
-    }
-end
-
--- Every wedge is welded to one anchored root, so moving the root moves the whole hand.
-local function CreatePartsHand(Side, Scale)
-    local Root = CreateHiddenPart("Part")
-    Root.Name = "ValorantHand" .. Side
-    Root.Anchored = true
-    Root.Transparency = 1
-    Root.Size = Vector3.new(0.05, 0.05, 0.05)
-
-    local Data = HandModel.Data
-    local Mirror = Side == "Left" and -1 or 1
-    local function GetVertex(Index)
-        local First = (Data.Triangles[Index] - 1) * 3
-        return Vector3.new(Data.Vertices[First + 1] * Mirror, Data.Vertices[First + 2], Data.Vertices[First + 3]) * Scale
-    end
-
-    local Visible = {}
-    for Index, Hex in Data.Colors do
-        local First = (Index - 1) * 3
-        local Color = Color3.fromHex(Hex)
-        for _, Half in SplitTriangle(GetVertex(First + 1), GetVertex(First + 2), GetVertex(First + 3), WedgeThickness * Scale) do
-            if Half.Size.Y > 0.001 and Half.Size.Z > 0.001 then
-                local Wedge = CreateHiddenPart("WedgePart")
-                Wedge.Massless = true
-                Wedge.Material = Enum.Material.SmoothPlastic
-                Wedge.Color = Color
-                Wedge.Size = Half.Size
-
-                local Weld = Instance.new("Weld")
-                Weld.Part0 = Root
-                Weld.Part1 = Wedge
-                Weld.C0 = Half.Frame
-                Weld.Parent = Wedge
-
-                Wedge.Parent = Root
-                table.insert(Visible, Wedge)
+        for _, Folder in { Config.Folder, HandAssets.Folder } do
+            if not isfolder(Folder) then
+                makefolder(Folder)
             end
         end
-    end
 
-    return { Root = Root, Scale = Scale, Visible = Visible }
-end
-
-local function GetHand(Side, Scale)
-    local Hand = HandParts[Side]
-    if Hand and math.abs(Hand.Scale - Scale) > Scale * RebuildTolerance then
-        Hand.Root:Destroy()
-        Hand = nil
-    end
-    if not Hand then
-        Hand = (HandModel.Kind == "Mesh" and CreateMeshHand or CreatePartsHand)(Side, Scale)
-        Hand.Transparency = 0
-        HandParts[Side] = Hand
-    end
-    return Hand
-end
-
--- Sleeves and gloves can be separate parts under the arm, so everything below it is hidden too.
-local function HideArm(Arm)
-    local Hidden = HiddenArms[Arm] or {}
-    HiddenArms[Arm] = Hidden
-
-    local function Hide(Object)
-        if Object:IsA("BasePart") or Object:IsA("Decal") then
-            if Hidden[Object] == nil then
-                Hidden[Object] = Object.LocalTransparencyModifier
+        local Ids, Meshes = {}, {}
+        for Name in HandAssets.Sizes do
+            Ids[Name] = DownloadHandFile(Name)
+        end
+        for Name, Id in Ids do
+            if Name ~= HandAssets.Texture then
+                local Mesh = Instance.new("SpecialMesh")
+                Mesh.MeshType = Enum.MeshType.FileMesh
+                Mesh.MeshId = Id
+                Mesh.TextureId = Ids[HandAssets.Texture]
+                table.insert(Meshes, Mesh)
             end
-            Object.LocalTransparencyModifier = 1
         end
-    end
 
-    Hide(Arm)
-    for _, Object in Arm:GetDescendants() do
-        Hide(Object)
-    end
-end
-
-local function ShowArm(Arm)
-    for Object, Original in HiddenArms[Arm] do
-        Object.LocalTransparencyModifier = Original
-    end
-    HiddenArms[Arm] = nil
-end
-
-local function GetArmAxis(Arm)
-    local Size, Frame = Arm.Size, Arm.CFrame
-    if Size.Y >= Size.X and Size.Y >= Size.Z then
-        return Frame.YVector, Frame.ZVector, Size.Y
-    elseif Size.Z >= Size.X then
-        return Frame.ZVector, -Frame.YVector, Size.Z
-    end
-    return Frame.XVector, -Frame.YVector, Size.X
-end
-
--- The hand is the end that points away from the camera. While the arm is sideways, for example during
--- an equip animation, that is unclear, so Roblox's usual negative end is used until it can be measured.
-local function GetHandEnd(Arm, Axis, LookVector)
-    if not HandEnds[Arm] then
-        local Facing = Axis:Dot(LookVector)
-        if math.abs(Facing) < 0.5 then
-            return -1
+        -- Only a confirmed success counts. Some executors hand out an id that Roblox then never loads.
+        local Confirmed, Problem = 0, nil
+        ContentProvider:PreloadAsync(Meshes, function(ContentId, Status)
+            if Status == Enum.AssetFetchStatus.Success then
+                Confirmed += 1
+            else
+                Problem = ("Roblox could not load %s (%s)"):format(tostring(ContentId), Status.Name)
+            end
+        end)
+        if Problem or Confirmed == 0 then
+            error(Problem or "Roblox did not confirm the mesh files", 0)
         end
-        HandEnds[Arm] = math.sign(Facing)
+
+        return { Kind = "Mesh", Ids = Ids }
     end
-    return HandEnds[Arm]
-end
 
-local function GetHandFrame(Arm, LookVector)
-    local Axis, Back, Length = GetArmAxis(Arm)
-    local Direction = Axis * GetHandEnd(Arm, Axis, LookVector)
-    local Up = -Direction
-
-    return CFrame.fromMatrix(Arm.Position, Up:Cross(Back), Up, Back), Length
-end
-
--- The game makes the arms transparent while scoped, and the hands follow that. An arm that was never
--- visible is only a holder for other parts, so its transparency says nothing.
-local function GetArmTransparency(Arm)
-    if Arm.Transparency < 1 then
-        VisibleArms[Arm] = true
-    end
-    return VisibleArms[Arm] and Arm.Transparency or 0
-end
-
-local function UpdateHand(Side, Arm, Camera)
-    local Frame, Scale = GetHandFrame(Arm, Camera.CFrame.LookVector)
-    local Hand = GetHand(Side, Scale)
-    local Transparency = GetArmTransparency(Arm)
-
-    if Hand.Transparency ~= Transparency then
-        Hand.Transparency = Transparency
-        for _, Part in Hand.Visible do
-            Part.Transparency = Transparency
+    local function LoadHandTriangles()
+        local Data = HttpService:JSONDecode(game:HttpGet(HandAssets.Url .. HandAssets.LowPoly))
+        if type(Data) ~= "table" or type(Data.Vertices) ~= "table" or type(Data.Triangles) ~= "table"
+            or type(Data.Colors) ~= "table" or #Data.Colors == 0 or #Data.Triangles ~= #Data.Colors * 3 then
+            error("the simple hand model is damaged", 0)
         end
+        return { Kind = "Parts", Data = Data }
     end
-    Hand.Root.CFrame = Frame
-    Hand.Root.Parent = Camera
-    HideArm(Arm)
-end
 
-local HandsStatusText
-
-local function SetHandsStatus(Text)
-    if HandsStatusText ~= Text then
-        HandsStatusText = Text
-        HandsStatus:SetText(Text)
+    local function CreateHiddenPart(ClassName)
+        local Part = Instance.new(ClassName)
+        Part.CanCollide = false
+        Part.CanQuery = false
+        Part.CanTouch = false
+        Part.CastShadow = false
+        return Part
     end
-end
 
-local function UpdateHands(Camera)
-    for Arm in HiddenArms do
-        if Arm ~= CurrentArms.Left and Arm ~= CurrentArms.Right then
-            ShowArm(Arm)
+    local function CreateMeshHand(Side, Scale)
+        local Part = CreateHiddenPart("Part")
+        Part.Name = "ValorantHand" .. Side
+        Part.Anchored = true
+        Part.Size = Vector3.new(Scale / 4, Scale, Scale / 4)
+
+        local Mesh = Instance.new("SpecialMesh")
+        Mesh.MeshType = Enum.MeshType.FileMesh
+        Mesh.MeshId = HandModel.Ids[("jett_%s_grip.mesh"):format(Side:lower())]
+        Mesh.TextureId = HandModel.Ids[HandAssets.Texture]
+        Mesh.Scale = Vector3.new(Scale, Scale, Scale)
+        Mesh.Parent = Part
+
+        return { Root = Part, Scale = Scale, Visible = { Part } }
+    end
+
+    -- Any triangle is two right-angled ones, and a thin wedge part is a right-angled triangle.
+    -- Returns the local frame and size of both wedges.
+    local function SplitTriangle(A, B, C, Thickness)
+        local AB, AC, BC = B - A, C - A, C - B
+        local LengthAB, LengthAC, LengthBC = AB:Dot(AB), AC:Dot(AC), BC:Dot(BC)
+        if LengthAB > LengthAC and LengthAB > LengthBC then
+            A, C = C, A
+        elseif LengthAC > LengthBC and LengthAC > LengthAB then
+            A, B = B, A
         end
+        AB, AC, BC = B - A, C - A, C - B
+
+        local Right = AC:Cross(AB).Unit
+        local Up = BC:Cross(Right).Unit
+        local Back = BC.Unit
+        local Height = math.abs(AB:Dot(Up))
+
+        return {
+            {
+                Frame = CFrame.fromMatrix((A + B) / 2, Right, Up, Back),
+                Size = Vector3.new(Thickness, Height, math.abs(AB:Dot(Back))),
+            },
+            {
+                Frame = CFrame.fromMatrix((A + C) / 2, -Right, Up, -Back),
+                Size = Vector3.new(Thickness, Height, math.abs(AC:Dot(Back))),
+            },
+        }
     end
 
-    for _, Side in { "Left", "Right" } do
-        local Arm = CurrentArms[Side]
-        if Arm and Arm:IsDescendantOf(workspace) then
-            UpdateHand(Side, Arm, Camera)
-        elseif HandParts[Side] then
-            HandParts[Side].Root.Parent = nil
+    -- Every wedge is welded to one anchored root, so moving the root moves the whole hand.
+    local function CreatePartsHand(Side, Scale)
+        local Root = CreateHiddenPart("Part")
+        Root.Name = "ValorantHand" .. Side
+        Root.Anchored = true
+        Root.Transparency = 1
+        Root.Size = Vector3.new(0.05, 0.05, 0.05)
+
+        local Data = HandModel.Data
+        local Mirror = Side == "Left" and -1 or 1
+        local function GetVertex(Index)
+            local First = (Data.Triangles[Index] - 1) * 3
+            return Vector3.new(Data.Vertices[First + 1] * Mirror, Data.Vertices[First + 2], Data.Vertices[First + 3]) * Scale
         end
-    end
 
-    if next(CurrentArms) then
-        SetHandsStatus(HandModel.Kind == "Mesh" and "Working" or "Working, simple model")
-    else
-        SetHandsStatus("Waiting for a weapon in first person")
-    end
-end
+        local Visible = {}
+        for Index, Hex in Data.Colors do
+            local First = (Index - 1) * 3
+            local Color = Color3.fromHex(Hex)
+            for _, Half in SplitTriangle(GetVertex(First + 1), GetVertex(First + 2), GetVertex(First + 3), WedgeThickness * Scale) do
+                if Half.Size.Y > 0.001 and Half.Size.Z > 0.001 then
+                    local Wedge = CreateHiddenPart("WedgePart")
+                    Wedge.Massless = true
+                    Wedge.Material = Enum.Material.SmoothPlastic
+                    Wedge.Color = Color
+                    Wedge.Size = Half.Size
 
-local function StopHands()
-    SetViewUser("Hands", nil)
-    for Arm in HiddenArms do
-        ShowArm(Arm)
-    end
-    for _, Hand in HandParts do
-        Hand.Root:Destroy()
-    end
-    table.clear(HandParts)
-end
+                    local Weld = Instance.new("Weld")
+                    Weld.Part0 = Root
+                    Weld.Part1 = Wedge
+                    Weld.C0 = Half.Frame
+                    Weld.Parent = Wedge
 
-local HandsLoading = false
-
-local function StartHands()
-    if HandsLoading then
-        return
-    end
-
-    if not HandModel then
-        HandsLoading = true
-        SetHandsStatus("Loading...")
-
-        local Loaded, Result = pcall(LoadHandMeshes)
-        if not Loaded then
-            HandMeshProblem = Result
-            Loaded, Result = pcall(LoadHandTriangles)
-        end
-        HandsLoading = false
-
-        if Library.Unloaded then
-            return
-        elseif not Loaded then
-            Library:Notify("Valorant hands: " .. tostring(Result), 8)
-            Toggles.HandsEnabled:SetValue(false)
-            return
-        end
-        HandModel = Result
-    end
-
-    if Toggles.HandsEnabled.Value then
-        SetViewUser("Hands", UpdateHands)
-    end
-end
-
-Toggles.HandsEnabled:OnChanged(function()
-    if Toggles.HandsEnabled.Value then
-        task.spawn(StartHands)
-    else
-        StopHands()
-    end
-end)
-
-Library:OnUnload(StopHands)
-
---// Gun look \\--
-local StyledParts = {}
-local LastGunUpdate = 0
-
--- Only the arm's own model and its direct parent are searched. Workspace also counts as a Model for IsA,
--- so the class is compared exactly to never reach the map.
-local function GetGunParts(Arm)
-    local Model = GetModel(Arm)
-
-    for _, Container in { Model, Model.Parent } do
-        local Parts = {}
-        if Container.ClassName == "Model" or Container.ClassName == "Folder" then
-            for _, Part in Container:GetDescendants() do
-                if Part:IsA("BasePart") and not ArmParts[Part]
-                    and (Part.Position - Arm.Position).Magnitude <= ArmSearch.MaxDistance then
-                    Parts[Part] = true
+                    Wedge.Parent = Root
+                    table.insert(Visible, Wedge)
                 end
             end
         end
-        if next(Parts) then
-            return Parts
+
+        return { Root = Root, Scale = Scale, Visible = Visible }
+    end
+
+    local function GetHand(Side, Scale)
+        local Hand = HandParts[Side]
+        if Hand and math.abs(Hand.Scale - Scale) > Scale * RebuildTolerance then
+            Hand.Root:Destroy()
+            Hand = nil
+        end
+        if not Hand then
+            Hand = (HandModel.Kind == "Mesh" and CreateMeshHand or CreatePartsHand)(Side, Scale)
+            Hand.Transparency = 0
+            HandParts[Side] = Hand
+        end
+        return Hand
+    end
+
+    -- Sleeves and gloves can be separate parts under the arm, so everything below it is hidden too.
+    local function HideArm(Arm)
+        local Hidden = HiddenArms[Arm] or {}
+        HiddenArms[Arm] = Hidden
+
+        local function Hide(Object)
+            if Object:IsA("BasePart") or Object:IsA("Decal") then
+                if Hidden[Object] == nil then
+                    Hidden[Object] = Object.LocalTransparencyModifier
+                end
+                Object.LocalTransparencyModifier = 1
+            end
+        end
+
+        Hide(Arm)
+        for _, Object in Arm:GetDescendants() do
+            Hide(Object)
         end
     end
 
-    return {}
+    local function ShowArm(Arm)
+        for Object, Original in HiddenArms[Arm] do
+            Object.LocalTransparencyModifier = Original
+        end
+        HiddenArms[Arm] = nil
+    end
+
+    local function GetArmAxis(Arm)
+        local Size, Frame = Arm.Size, Arm.CFrame
+        if Size.Y >= Size.X and Size.Y >= Size.Z then
+            return Frame.YVector, Frame.ZVector, Size.Y
+        elseif Size.Z >= Size.X then
+            return Frame.ZVector, -Frame.YVector, Size.Z
+        end
+        return Frame.XVector, -Frame.YVector, Size.X
+    end
+
+    -- The hand is the end that points away from the camera. While the arm is sideways, for example during
+    -- an equip animation, that is unclear, so Roblox's usual negative end is used until it can be measured.
+    local function GetHandEnd(Arm, Axis, LookVector)
+        if not HandEnds[Arm] then
+            local Facing = Axis:Dot(LookVector)
+            if math.abs(Facing) < 0.5 then
+                return -1
+            end
+            HandEnds[Arm] = math.sign(Facing)
+        end
+        return HandEnds[Arm]
+    end
+
+    local function GetHandFrame(Arm, LookVector)
+        local Axis, Back, Length = GetArmAxis(Arm)
+        local Direction = Axis * GetHandEnd(Arm, Axis, LookVector)
+        local Up = -Direction
+
+        return CFrame.fromMatrix(Arm.Position, Up:Cross(Back), Up, Back), Length
+    end
+
+    -- The game makes the arms transparent while scoped, and the hands follow that. An arm that was never
+    -- visible is only a holder for other parts, so its transparency says nothing.
+    local function GetArmTransparency(Arm)
+        if Arm.Transparency < 1 then
+            VisibleArms[Arm] = true
+        end
+        return VisibleArms[Arm] and Arm.Transparency or 0
+    end
+
+    local function UpdateHand(Side, Arm, Camera)
+        local Frame, Scale = GetHandFrame(Arm, Camera.CFrame.LookVector)
+        local Hand = GetHand(Side, Scale)
+        local Transparency = GetArmTransparency(Arm)
+
+        if Hand.Transparency ~= Transparency then
+            Hand.Transparency = Transparency
+            for _, Part in Hand.Visible do
+                Part.Transparency = Transparency
+            end
+        end
+        Hand.Root.CFrame = Frame
+        Hand.Root.Parent = Camera
+        HideArm(Arm)
+    end
+
+
+    local function SetHandsStatus(Text)
+        if HandsStatusText ~= Text then
+            HandsStatusText = Text
+            HandsStatus:SetText(Text)
+        end
+    end
+
+    local function UpdateHands(Camera)
+        for Arm in HiddenArms do
+            if Arm ~= CurrentArms.Left and Arm ~= CurrentArms.Right then
+                ShowArm(Arm)
+            end
+        end
+
+        for _, Side in { "Left", "Right" } do
+            local Arm = CurrentArms[Side]
+            if Arm and Arm:IsDescendantOf(workspace) then
+                UpdateHand(Side, Arm, Camera)
+            elseif HandParts[Side] then
+                HandParts[Side].Root.Parent = nil
+            end
+        end
+
+        if next(CurrentArms) then
+            SetHandsStatus(HandModel.Kind == "Mesh" and "Working" or "Working, simple model")
+        else
+            SetHandsStatus("Waiting for a weapon in first person")
+        end
+    end
+
+    local function StopHands()
+        SetViewUser("Hands", nil)
+        for Arm in HiddenArms do
+            ShowArm(Arm)
+        end
+        for _, Hand in HandParts do
+            Hand.Root:Destroy()
+        end
+        table.clear(HandParts)
+    end
+
+    local HandsLoading = false
+
+    local function StartHands()
+        if HandsLoading then
+            return
+        end
+
+        if not HandModel then
+            HandsLoading = true
+            SetHandsStatus("Loading...")
+
+            local Loaded, Result = pcall(LoadHandMeshes)
+            if not Loaded then
+                HandMeshProblem = Result
+                Loaded, Result = pcall(LoadHandTriangles)
+            end
+            HandsLoading = false
+
+            if Library.Unloaded then
+                return
+            elseif not Loaded then
+                Library:Notify("Valorant hands: " .. tostring(Result), 8)
+                Toggles.HandsEnabled:SetValue(false)
+                return
+            end
+            HandModel = Result
+        end
+
+        if Toggles.HandsEnabled.Value then
+            SetViewUser("Hands", UpdateHands)
+        end
+    end
+
+    Toggles.HandsEnabled:OnChanged(function()
+        if Toggles.HandsEnabled.Value then
+            task.spawn(StartHands)
+        else
+            StopHands()
+        end
+    end)
+
+    Library:OnUnload(StopHands)
 end
 
--- Textures cover the material and the color, so they are taken off and kept for later.
-local function SaveLook(Part)
-    local Saved = { Properties = { [Part] = { "Material", "MaterialVariant", "Color", "LocalTransparencyModifier" } }, Removed = {} }
-    if Part:IsA("MeshPart") then
-        table.insert(Saved.Properties[Part], "TextureID")
-    elseif Part:IsA("PartOperation") then
-        table.insert(Saved.Properties[Part], "UsePartColor")
+--// Gun look \\--
+do
+    local StyledParts = {}
+    local LastGunUpdate = 0
+
+    -- Only the arm's own model and its direct parent are searched. Workspace also counts as a Model for IsA,
+    -- so the class is compared exactly to never reach the map.
+    local function GetGunParts(Arm)
+        local Model = GetModel(Arm)
+
+        for _, Container in { Model, Model.Parent } do
+            local Parts = {}
+            if Container.ClassName == "Model" or Container.ClassName == "Folder" then
+                for _, Part in Container:GetDescendants() do
+                    if Part:IsA("BasePart") and not ArmParts[Part]
+                        and (Part.Position - Arm.Position).Magnitude <= ArmSearch.MaxDistance then
+                        Parts[Part] = true
+                    end
+                end
+            end
+            if next(Parts) then
+                return Parts
+            end
+        end
+
+        return {}
     end
 
-    for _, Child in Part:GetChildren() do
-        if Child:IsA("SurfaceAppearance") or Child:IsA("Decal") then
-            table.insert(Saved.Removed, Child)
-        elseif Child:IsA("SpecialMesh") then
-            Saved.Properties[Child] = { "TextureId", "VertexColor" }
+    -- Textures cover the material and the color, so they are taken off and kept for later.
+    local function SaveLook(Part)
+        local Saved = { Properties = { [Part] = { "Material", "MaterialVariant", "Color", "LocalTransparencyModifier" } }, Removed = {} }
+        if Part:IsA("MeshPart") then
+            table.insert(Saved.Properties[Part], "TextureID")
+        elseif Part:IsA("PartOperation") then
+            table.insert(Saved.Properties[Part], "UsePartColor")
+        end
+
+        for _, Child in Part:GetChildren() do
+            if Child:IsA("SurfaceAppearance") or Child:IsA("Decal") then
+                table.insert(Saved.Removed, Child)
+            elseif Child:IsA("SpecialMesh") then
+                Saved.Properties[Child] = { "TextureId", "VertexColor" }
+            end
+        end
+
+        for Object, Names in Saved.Properties do
+            local Values = {}
+            for _, Name in Names do
+                Values[Name] = Object[Name]
+            end
+            Saved.Properties[Object] = Values
+        end
+        StyledParts[Part] = Saved
+        return Saved
+    end
+
+    local function StyleGunPart(Part, Material, Color, Transparency)
+        local Saved = StyledParts[Part] or SaveLook(Part)
+        for _, Child in Saved.Removed do
+            Child.Parent = nil
+        end
+
+        Part.Material = Material
+        Part.MaterialVariant = ""
+        Part.Color = Color
+        -- Added on top of the part's own transparency, so scoping and hidden parts keep working.
+        Part.LocalTransparencyModifier = Transparency
+        if Part:IsA("MeshPart") then
+            Part.TextureID = ""
+        elseif Part:IsA("PartOperation") then
+            Part.UsePartColor = true
+        end
+        for Object in Saved.Properties do
+            if Object ~= Part then
+                Object.TextureId = ""
+                Object.VertexColor = Vector3.new(1, 1, 1)
+            end
         end
     end
 
-    for Object, Names in Saved.Properties do
-        local Values = {}
-        for _, Name in Names do
-            Values[Name] = Object[Name]
+    local function RestoreGunPart(Part)
+        local Saved = StyledParts[Part]
+        StyledParts[Part] = nil
+        for Object, Values in Saved.Properties do
+            for Name, Value in Values do
+                Object[Name] = Value
+            end
         end
-        Saved.Properties[Object] = Values
-    end
-    StyledParts[Part] = Saved
-    return Saved
-end
-
-local function StyleGunPart(Part, Material, Color, Transparency)
-    local Saved = StyledParts[Part] or SaveLook(Part)
-    for _, Child in Saved.Removed do
-        Child.Parent = nil
-    end
-
-    Part.Material = Material
-    Part.MaterialVariant = ""
-    Part.Color = Color
-    -- Added on top of the part's own transparency, so scoping and hidden parts keep working.
-    Part.LocalTransparencyModifier = Transparency
-    if Part:IsA("MeshPart") then
-        Part.TextureID = ""
-    elseif Part:IsA("PartOperation") then
-        Part.UsePartColor = true
-    end
-    for Object in Saved.Properties do
-        if Object ~= Part then
-            Object.TextureId = ""
-            Object.VertexColor = Vector3.new(1, 1, 1)
+        for _, Child in Saved.Removed do
+            Child.Parent = Part
         end
     end
-end
 
-local function RestoreGunPart(Part)
-    local Saved = StyledParts[Part]
-    StyledParts[Part] = nil
-    for Object, Values in Saved.Properties do
-        for Name, Value in Values do
-            Object[Name] = Value
+    local function UpdateGunLook()
+        if os.clock() - LastGunUpdate < ArmSearch.Interval then
+            return
+        end
+        LastGunUpdate = os.clock()
+
+        local Arm = CurrentArms.Right or CurrentArms.Left
+        local Parts = Arm and GetGunParts(Arm) or {}
+        for Part in StyledParts do
+            if not Parts[Part] then
+                RestoreGunPart(Part)
+            end
+        end
+        for Part in Parts do
+            StyleGunPart(Part, Enum.Material[Options.GunMaterial.Value], Options.GunColor.Value, Options.GunTransparency.Value / 100)
         end
     end
-    for _, Child in Saved.Removed do
-        Child.Parent = Part
-    end
-end
 
-local function UpdateGunLook()
-    if os.clock() - LastGunUpdate < ArmSearch.Interval then
-        return
-    end
-    LastGunUpdate = os.clock()
-
-    local Arm = CurrentArms.Right or CurrentArms.Left
-    local Parts = Arm and GetGunParts(Arm) or {}
-    for Part in StyledParts do
-        if not Parts[Part] then
+    local function StopGunLook()
+        SetViewUser("GunLook", nil)
+        for Part in StyledParts do
             RestoreGunPart(Part)
         end
     end
-    for Part in Parts do
-        StyleGunPart(Part, Enum.Material[Options.GunMaterial.Value], Options.GunColor.Value, Options.GunTransparency.Value / 100)
+
+    Toggles.GunStyleEnabled:OnChanged(function()
+        if Toggles.GunStyleEnabled.Value then
+            SetViewUser("GunLook", UpdateGunLook)
+        else
+            StopGunLook()
+        end
+    end)
+
+    local function RefreshGunLook()
+        LastGunUpdate = 0
     end
+    Options.GunMaterial:OnChanged(RefreshGunLook)
+    Options.GunColor:OnChanged(RefreshGunLook)
+    Options.GunTransparency:OnChanged(RefreshGunLook)
+
+    Library:OnUnload(StopGunLook)
 end
-
-local function StopGunLook()
-    SetViewUser("GunLook", nil)
-    for Part in StyledParts do
-        RestoreGunPart(Part)
-    end
-end
-
-Toggles.GunStyleEnabled:OnChanged(function()
-    if Toggles.GunStyleEnabled.Value then
-        SetViewUser("GunLook", UpdateGunLook)
-    else
-        StopGunLook()
-    end
-end)
-
-local function RefreshGunLook()
-    LastGunUpdate = 0
-end
-Options.GunMaterial:OnChanged(RefreshGunLook)
-Options.GunColor:OnChanged(RefreshGunLook)
-Options.GunTransparency:OnChanged(RefreshGunLook)
-
-Library:OnUnload(StopGunLook)
 
 --// Skin catalog \\--
-local ModelIndex
-local EffectIndex
-local DataTables = {}
-local Catalog
-local CatalogInfo = {}
-local SelectedSkins = {}
-local ReplacedTemplates = {}
-local SkinFile = Config.Folder .. "/skins.json"
-
-local function GetAssetRoots()
-    return { LocalPlayer:WaitForChild("PlayerScripts"), ReplicatedStorage }
-end
-
-local function HasEffects(Object)
-    for _, ClassName in SkinSearch.EffectClasses do
-        if Object:FindFirstChildWhichIsA(ClassName, true) then
-            return true
-        end
-    end
-    return false
-end
-
-local function BuildAssetIndex()
-    ModelIndex, EffectIndex = {}, {}
-
-    local function Add(Index, Object)
-        Index[Object.Name] = Index[Object.Name] or {}
-        table.insert(Index[Object.Name], Object)
-    end
-
-    for _, Root in GetAssetRoots() do
-        for _, Object in Root:GetDescendants() do
-            if Object:IsA("Model") or Object:IsA("Folder") then
-                if Object:FindFirstChildWhichIsA("BasePart", true) then
-                    Add(ModelIndex, Object)
-                elseif HasEffects(Object) then
-                    Add(EffectIndex, Object)
-                end
-            end
-        end
-    end
-end
-
--- Finds which field holds the cosmetic type and which one holds the weapon name.
-local function DetectSkinFields(Entries)
-    local TypeCounts = {}
-    for _, Entry in Entries do
-        if type(Entry) == "table" then
-            for Field, Value in Entry do
-                if type(Value) == "string" and Value:lower() == SkinSearch.SkinType then
-                    TypeCounts[Field] = (TypeCounts[Field] or 0) + 1
-                end
-            end
-        end
-    end
-
-    local TypeField, SkinCount = nil, 0
-    for Field, Count in TypeCounts do
-        if Count > SkinCount then
-            TypeField, SkinCount = Field, Count
-        end
-    end
-    if not TypeField then
-        return nil
-    end
-
-    local WeaponCounts = {}
-    for Name, Entry in Entries do
-        if type(Entry) == "table" and type(Entry[TypeField]) == "string" and Entry[TypeField]:lower() == SkinSearch.SkinType then
-            for Field, Value in Entry do
-                if type(Value) == "string" and Value ~= Name and ModelIndex[Value] then
-                    WeaponCounts[Field] = (WeaponCounts[Field] or 0) + 1
-                end
-            end
-        end
-    end
-
-    local WeaponField, WeaponCount = nil, 0
-    for Field, Count in WeaponCounts do
-        if Count > WeaponCount then
-            WeaponField, WeaponCount = Field, Count
-        end
-    end
-    if WeaponCount * 2 < SkinCount then
-        return nil
-    end
-
-    return TypeField, WeaponField, SkinCount
-end
-
-local function FindSkinTable(Root)
-    local Best, BestCount = nil, 0
-    local Visited = {}
-
-    local function Visit(Table, Depth)
-        if Visited[Table] then
-            return
-        end
-        Visited[Table] = true
-
-        local TypeField, WeaponField, Count = DetectSkinFields(Table)
-        if TypeField and Count > BestCount then
-            Best, BestCount = { Entries = Table, TypeField = TypeField, WeaponField = WeaponField }, Count
-        end
-        if Depth < SkinSearch.MaxDepth then
-            for _, Value in Table do
-                if type(Value) == "table" then
-                    Visit(Value, Depth + 1)
-                end
-            end
-        end
-    end
-
-    Visit(Root, 1)
-    return Best
-end
-
-local function GetAncestors(Object)
-    local Ancestors = {}
-    while Object do
-        table.insert(Ancestors, 1, Object)
-        Object = Object.Parent
-    end
-    return Ancestors
-end
-
-local function CommonDepth(ObjectA, ObjectB)
-    local AncestorsA, AncestorsB = GetAncestors(ObjectA), GetAncestors(ObjectB)
-    local Depth = 0
-    while AncestorsA[Depth + 1] and AncestorsA[Depth + 1] == AncestorsB[Depth + 1] do
-        Depth += 1
-    end
-    return Depth
-end
-
-local function FindClosest(Object, Candidates)
-    local Best, BestDepth = nil, 0
-    for _, Candidate in Candidates do
-        local Depth = CommonDepth(Object, Candidate)
-        if Depth > BestDepth and not Candidate:IsDescendantOf(Object) and not Object:IsDescendantOf(Candidate) then
-            Best, BestDepth = Candidate, Depth
-        end
-    end
-    return Best
-end
-
--- A weapon can have several models, for example first and third person. Each one is only paired with a
--- skin model that is closest to it in the tree, and only if that skin model agrees.
-local function PairObjects(Index, Weapon, Skin)
-    local Pairs = {}
-    for _, WeaponObject in Index[Weapon] or {} do
-        local SkinObject = FindClosest(WeaponObject, Index[Skin] or {})
-        if SkinObject and FindClosest(SkinObject, Index[Weapon]) == WeaponObject then
-            table.insert(Pairs, { Weapon = WeaponObject, Skin = SkinObject })
-        end
-    end
-    return Pairs
-end
-
-local function PairTemplates(Weapon, Skin)
-    return PairObjects(ModelIndex, Weapon, Skin)
-end
-
--- A table that has an entry for a weapon and for one of its skins describes how things look or sound, because
--- the weapon's real stats exist only once. The list of cosmetics itself is left alone.
-local function FindDataTables(Root, Found)
-    local Visited = { [Found.Entries] = true }
-
-    local function Visit(Table, Depth)
-        if Visited[Table] then
-            return
-        end
-        Visited[Table] = true
-
-        for Skin, Entry in Found.Entries do
-            local Weapon = type(Entry) == "table" and Entry[Found.WeaponField]
-            if Weapon and Weapon ~= Skin and type(rawget(Table, Skin)) == "table" and type(rawget(Table, Weapon)) == "table" then
-                table.insert(DataTables, Table)
-                break
-            end
-        end
-        if Depth < SkinSearch.MaxDepth then
-            for _, Value in Table do
-                if type(Value) == "table" then
-                    Visit(Value, Depth + 1)
-                end
-            end
-        end
-    end
-
-    Visit(Root, 1)
-end
-
-local function FindModule(Name)
-    for _, Root in GetAssetRoots() do
-        local Module = Root:FindFirstChild(Name, true)
-        if Module and Module:IsA("ModuleScript") then
-            return Module
-        end
-    end
-    return nil
-end
-
-local function BuildCatalog()
-    local Module = FindModule(SkinSearch.Module)
-    if not Module then
-        error(SkinSearch.Module .. " was not found. Is this RIVALS?", 0)
-    end
-
-    BuildAssetIndex()
-    local Cosmetics = RequireGameModule(Module)
-    CatalogInfo = { Module = Module, Cosmetics = Cosmetics }
-
-    local Found = type(Cosmetics) == "table" and FindSkinTable(Cosmetics)
-    if not Found then
-        error("the cosmetics list has an unknown layout", 0)
-    end
-    CatalogInfo.Found = Found
-
+local ModelIndex, EffectIndex, DataTables, Catalog, CatalogInfo, SelectedSkins, ReplacedTemplates, SkinFile
+local PairObjects, PairTemplates, FindModule, BuildCatalog
+do
     DataTables = {}
-    FindDataTables(Cosmetics, Found)
-    for _, Name in SkinSearch.DataModules do
-        local DataModule = FindModule(Name)
-        local Loaded, Data = pcall(RequireGameModule, DataModule)
-        if DataModule and Loaded and type(Data) == "table" then
-            FindDataTables(Data, Found)
+    CatalogInfo = {}
+    SelectedSkins = {}
+    ReplacedTemplates = {}
+    SkinFile = Config.Folder .. "/skins.json"
+
+    local function GetAssetRoots()
+        return { LocalPlayer:WaitForChild("PlayerScripts"), ReplicatedStorage }
+    end
+
+    local function HasEffects(Object)
+        for _, ClassName in SkinSearch.EffectClasses do
+            if Object:FindFirstChildWhichIsA(ClassName, true) then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function BuildAssetIndex()
+        ModelIndex, EffectIndex = {}, {}
+
+        local function Add(Index, Object)
+            Index[Object.Name] = Index[Object.Name] or {}
+            table.insert(Index[Object.Name], Object)
+        end
+
+        for _, Root in GetAssetRoots() do
+            for _, Object in Root:GetDescendants() do
+                if Object:IsA("Model") or Object:IsA("Folder") then
+                    if Object:FindFirstChildWhichIsA("BasePart", true) then
+                        Add(ModelIndex, Object)
+                    elseif HasEffects(Object) then
+                        Add(EffectIndex, Object)
+                    end
+                end
+            end
         end
     end
 
-    local ByWeapon, Weapons = {}, {}
-    local Missing = 0
-    for Skin, Entry in Found.Entries do
-        local Kind = type(Entry) == "table" and Entry[Found.TypeField]
-        if type(Skin) ~= "string" or type(Kind) ~= "string" or Kind:lower() ~= SkinSearch.SkinType then
-            continue
+    -- Finds which field holds the cosmetic type and which one holds the weapon name.
+    local function DetectSkinFields(Entries)
+        local TypeCounts = {}
+        for _, Entry in Entries do
+            if type(Entry) == "table" then
+                for Field, Value in Entry do
+                    if type(Value) == "string" and Value:lower() == SkinSearch.SkinType then
+                        TypeCounts[Field] = (TypeCounts[Field] or 0) + 1
+                    end
+                end
+            end
         end
 
-        local Weapon = Entry[Found.WeaponField]
-        if #PairTemplates(Weapon, Skin) == 0 then
-            Missing += 1
-            continue
+        local TypeField, SkinCount = nil, 0
+        for Field, Count in TypeCounts do
+            if Count > SkinCount then
+                TypeField, SkinCount = Field, Count
+            end
         end
-        if not ByWeapon[Weapon] then
-            ByWeapon[Weapon] = {}
-            table.insert(Weapons, Weapon)
+        if not TypeField then
+            return nil
         end
-        table.insert(ByWeapon[Weapon], Skin)
-    end
-    if #Weapons == 0 then
-        error("no weapon models with skins were found", 0)
+
+        local WeaponCounts = {}
+        for Name, Entry in Entries do
+            if type(Entry) == "table" and type(Entry[TypeField]) == "string" and Entry[TypeField]:lower() == SkinSearch.SkinType then
+                for Field, Value in Entry do
+                    if type(Value) == "string" and Value ~= Name and ModelIndex[Value] then
+                        WeaponCounts[Field] = (WeaponCounts[Field] or 0) + 1
+                    end
+                end
+            end
+        end
+
+        local WeaponField, WeaponCount = nil, 0
+        for Field, Count in WeaponCounts do
+            if Count > WeaponCount then
+                WeaponField, WeaponCount = Field, Count
+            end
+        end
+        if WeaponCount * 2 < SkinCount then
+            return nil
+        end
+
+        return TypeField, WeaponField, SkinCount
     end
 
-    table.sort(Weapons)
-    for _, Skins in ByWeapon do
-        table.sort(Skins)
+    local function FindSkinTable(Root)
+        local Best, BestCount = nil, 0
+        local Visited = {}
+
+        local function Visit(Table, Depth)
+            if Visited[Table] then
+                return
+            end
+            Visited[Table] = true
+
+            local TypeField, WeaponField, Count = DetectSkinFields(Table)
+            if TypeField and Count > BestCount then
+                Best, BestCount = { Entries = Table, TypeField = TypeField, WeaponField = WeaponField }, Count
+            end
+            if Depth < SkinSearch.MaxDepth then
+                for _, Value in Table do
+                    if type(Value) == "table" then
+                        Visit(Value, Depth + 1)
+                    end
+                end
+            end
+        end
+
+        Visit(Root, 1)
+        return Best
     end
-    CatalogInfo.Missing = Missing
-    Catalog = { Weapons = Weapons, Skins = ByWeapon }
+
+    local function GetAncestors(Object)
+        local Ancestors = {}
+        while Object do
+            table.insert(Ancestors, 1, Object)
+            Object = Object.Parent
+        end
+        return Ancestors
+    end
+
+    local function CommonDepth(ObjectA, ObjectB)
+        local AncestorsA, AncestorsB = GetAncestors(ObjectA), GetAncestors(ObjectB)
+        local Depth = 0
+        while AncestorsA[Depth + 1] and AncestorsA[Depth + 1] == AncestorsB[Depth + 1] do
+            Depth += 1
+        end
+        return Depth
+    end
+
+    local function FindClosest(Object, Candidates)
+        local Best, BestDepth = nil, 0
+        for _, Candidate in Candidates do
+            local Depth = CommonDepth(Object, Candidate)
+            if Depth > BestDepth and not Candidate:IsDescendantOf(Object) and not Object:IsDescendantOf(Candidate) then
+                Best, BestDepth = Candidate, Depth
+            end
+        end
+        return Best
+    end
+
+    -- A weapon can have several models, for example first and third person. Each one is only paired with a
+    -- skin model that is closest to it in the tree, and only if that skin model agrees.
+    function PairObjects(Index, Weapon, Skin)
+        local Pairs = {}
+        for _, WeaponObject in Index[Weapon] or {} do
+            local SkinObject = FindClosest(WeaponObject, Index[Skin] or {})
+            if SkinObject and FindClosest(SkinObject, Index[Weapon]) == WeaponObject then
+                table.insert(Pairs, { Weapon = WeaponObject, Skin = SkinObject })
+            end
+        end
+        return Pairs
+    end
+
+    function PairTemplates(Weapon, Skin)
+        return PairObjects(ModelIndex, Weapon, Skin)
+    end
+
+    -- A table that has an entry for a weapon and for one of its skins describes how things look or sound, because
+    -- the weapon's real stats exist only once. The list of cosmetics itself is left alone.
+    local function FindDataTables(Root, Found)
+        local Visited = { [Found.Entries] = true }
+
+        local function Visit(Table, Depth)
+            if Visited[Table] then
+                return
+            end
+            Visited[Table] = true
+
+            for Skin, Entry in Found.Entries do
+                local Weapon = type(Entry) == "table" and Entry[Found.WeaponField]
+                if Weapon and Weapon ~= Skin and type(rawget(Table, Skin)) == "table" and type(rawget(Table, Weapon)) == "table" then
+                    table.insert(DataTables, Table)
+                    break
+                end
+            end
+            if Depth < SkinSearch.MaxDepth then
+                for _, Value in Table do
+                    if type(Value) == "table" then
+                        Visit(Value, Depth + 1)
+                    end
+                end
+            end
+        end
+
+        Visit(Root, 1)
+    end
+
+    function FindModule(Name)
+        for _, Root in GetAssetRoots() do
+            local Module = Root:FindFirstChild(Name, true)
+            if Module and Module:IsA("ModuleScript") then
+                return Module
+            end
+        end
+        return nil
+    end
+
+    function BuildCatalog()
+        local Module = FindModule(SkinSearch.Module)
+        if not Module then
+            error(SkinSearch.Module .. " was not found. Is this RIVALS?", 0)
+        end
+
+        BuildAssetIndex()
+        local Cosmetics = RequireGameModule(Module)
+        CatalogInfo = { Module = Module, Cosmetics = Cosmetics }
+
+        local Found = type(Cosmetics) == "table" and FindSkinTable(Cosmetics)
+        if not Found then
+            error("the cosmetics list has an unknown layout", 0)
+        end
+        CatalogInfo.Found = Found
+
+        DataTables = {}
+        FindDataTables(Cosmetics, Found)
+        for _, Name in SkinSearch.DataModules do
+            local DataModule = FindModule(Name)
+            local Loaded, Data = pcall(RequireGameModule, DataModule)
+            if DataModule and Loaded and type(Data) == "table" then
+                FindDataTables(Data, Found)
+            end
+        end
+
+        local ByWeapon, Weapons = {}, {}
+        local Missing = 0
+        for Skin, Entry in Found.Entries do
+            local Kind = type(Entry) == "table" and Entry[Found.TypeField]
+            if type(Skin) ~= "string" or type(Kind) ~= "string" or Kind:lower() ~= SkinSearch.SkinType then
+                continue
+            end
+
+            local Weapon = Entry[Found.WeaponField]
+            if #PairTemplates(Weapon, Skin) == 0 then
+                Missing += 1
+                continue
+            end
+            if not ByWeapon[Weapon] then
+                ByWeapon[Weapon] = {}
+                table.insert(Weapons, Weapon)
+            end
+            table.insert(ByWeapon[Weapon], Skin)
+        end
+        if #Weapons == 0 then
+            error("no weapon models with skins were found", 0)
+        end
+
+        table.sort(Weapons)
+        for _, Skins in ByWeapon do
+            table.sort(Skins)
+        end
+        CatalogInfo.Missing = Missing
+        Catalog = { Weapons = Weapons, Skins = ByWeapon }
+    end
 end
 
 --// Skin changer \\--
--- The game copies a weapon's model whenever it creates that weapon. Swapping the content of the model
--- it copies from changes the weapon in every match, without touching the game's code.
-local function RestoreTemplate(Template)
-    local Saved = ReplacedTemplates[Template]
-    if not Saved then
-        return
-    end
-
-    ReplacedTemplates[Template] = nil
-    Template:ClearAllChildren()
-    for _, Child in Saved.Children do
-        Child.Parent = Template
-    end
-    if Template:IsA("Model") then
-        Template.PrimaryPart = Saved.PrimaryPart
-    end
-end
-
-local function ReplaceTemplate(Template, SkinTemplate)
-    RestoreTemplate(Template)
-
-    -- Cloned as a whole, because joints between its parts would break if the parts were cloned one by one.
-    SkinTemplate.Archivable = true
-    local Copy = SkinTemplate:Clone()
-    local CopyPrimary = Copy:IsA("Model") and Copy.PrimaryPart or nil
-    local Saved = { Children = Template:GetChildren(), PrimaryPart = Template:IsA("Model") and Template.PrimaryPart or nil }
-
-    for _, Child in Saved.Children do
-        Child.Parent = nil
-    end
-    for _, Child in Copy:GetChildren() do
-        Child.Parent = Template
-    end
-    if Template:IsA("Model") then
-        Template.PrimaryPart = CopyPrimary
-    end
-
-    ReplacedTemplates[Template] = Saved
-    Copy:Destroy()
-end
-
-local ReplacedData = {}
-
-local function SetTableEntry(Table, Key, Value)
-    local Frozen = table.isfrozen(Table)
-    if Frozen then
-        if not setreadonly then
-            return false
+local RestoreTemplate, ReplacedData, SetTableEntry, RestoreData, ApplySelectedSkin
+do
+    -- The game copies a weapon's model whenever it creates that weapon. Swapping the content of the model
+    -- it copies from changes the weapon in every match, without touching the game's code.
+    function RestoreTemplate(Template)
+        local Saved = ReplacedTemplates[Template]
+        if not Saved then
+            return
         end
-        setreadonly(Table, false)
-    end
-    rawset(Table, Key, Value)
-    if Frozen then
-        setreadonly(Table, true)
-    end
-    return true
-end
 
-local function RestoreData(Weapon)
-    for Table, Original in ReplacedData[Weapon] or {} do
-        SetTableEntry(Table, Weapon, Original)
-    end
-    ReplacedData[Weapon] = nil
-end
-
-local function ReplaceData(Weapon, Skin)
-    local Replaced = {}
-    for _, Table in DataTables do
-        local Original, Data = rawget(Table, Weapon), rawget(Table, Skin)
-        if type(Original) == "table" and type(Data) == "table" and SetTableEntry(Table, Weapon, Data) then
-            Replaced[Table] = Original
+        ReplacedTemplates[Template] = nil
+        Template:ClearAllChildren()
+        for _, Child in Saved.Children do
+            Child.Parent = Template
+        end
+        if Template:IsA("Model") then
+            Template.PrimaryPart = Saved.PrimaryPart
         end
     end
-    ReplacedData[Weapon] = Replaced
-end
 
-local function ApplySelectedSkin(Weapon)
-    for _, Index in { ModelIndex, EffectIndex } do
-        for _, Object in Index[Weapon] or {} do
-            RestoreTemplate(Object)
+    local function ReplaceTemplate(Template, SkinTemplate)
+        RestoreTemplate(Template)
+
+        -- Cloned as a whole, because joints between its parts would break if the parts were cloned one by one.
+        SkinTemplate.Archivable = true
+        local Copy = SkinTemplate:Clone()
+        local CopyPrimary = Copy:IsA("Model") and Copy.PrimaryPart or nil
+        local Saved = { Children = Template:GetChildren(), PrimaryPart = Template:IsA("Model") and Template.PrimaryPart or nil }
+
+        for _, Child in Saved.Children do
+            Child.Parent = nil
         end
-    end
-    RestoreData(Weapon)
+        for _, Child in Copy:GetChildren() do
+            Child.Parent = Template
+        end
+        if Template:IsA("Model") then
+            Template.PrimaryPart = CopyPrimary
+        end
 
-    local Skin = SelectedSkins[Weapon]
-    if Skin and Toggles.SkinsEnabled.Value then
-        for _, Index in { ModelIndex, EffectIndex } do
-            for _, Pair in PairObjects(Index, Weapon, Skin) do
-                ReplaceTemplate(Pair.Weapon, Pair.Skin)
+        ReplacedTemplates[Template] = Saved
+        Copy:Destroy()
+    end
+
+    ReplacedData = {}
+
+    function SetTableEntry(Table, Key, Value)
+        local Frozen = table.isfrozen(Table)
+        if Frozen then
+            if not setreadonly then
+                return false
+            end
+            setreadonly(Table, false)
+        end
+        rawset(Table, Key, Value)
+        if Frozen then
+            setreadonly(Table, true)
+        end
+        return true
+    end
+
+    function RestoreData(Weapon)
+        for Table, Original in ReplacedData[Weapon] or {} do
+            SetTableEntry(Table, Weapon, Original)
+        end
+        ReplacedData[Weapon] = nil
+    end
+
+    local function ReplaceData(Weapon, Skin)
+        local Replaced = {}
+        for _, Table in DataTables do
+            local Original, Data = rawget(Table, Weapon), rawget(Table, Skin)
+            if type(Original) == "table" and type(Data) == "table" and SetTableEntry(Table, Weapon, Data) then
+                Replaced[Table] = Original
             end
         end
-        ReplaceData(Weapon, Skin)
+        ReplacedData[Weapon] = Replaced
+    end
+
+    function ApplySelectedSkin(Weapon)
+        for _, Index in { ModelIndex, EffectIndex } do
+            for _, Object in Index[Weapon] or {} do
+                RestoreTemplate(Object)
+            end
+        end
+        RestoreData(Weapon)
+
+        local Skin = SelectedSkins[Weapon]
+        if Skin and Toggles.SkinsEnabled.Value then
+            for _, Index in { ModelIndex, EffectIndex } do
+                for _, Pair in PairObjects(Index, Weapon, Skin) do
+                    ReplaceTemplate(Pair.Weapon, Pair.Skin)
+                end
+            end
+            ReplaceData(Weapon, Skin)
+        end
     end
 end
 
 --// Skin sounds and effects \\--
--- The game builds a weapon from the skin written in its data. Writing the chosen skin there makes the game
--- load that skin's own sounds, effects and animations, exactly as if it were equipped.
-local ItemHook = { Status = "not started", Calls = 0, Changed = 0 }
+local ItemHook, StartItemHook, DescribeSkinCoverage, SaveSkins, LoadSkins, ApplyAllSkins, RestoreAllSkins
+do
+    -- The game builds a weapon from the skin written in its data. Writing the chosen skin there makes the game
+    -- load that skin's own sounds, effects and animations, exactly as if it were equipped.
+    ItemHook = { Status = "not started", Calls = 0, Changed = 0 }
 
-local function IsLocalItem(Item)
-    local Fighters = ControllerCache[RivalsAim.Fighter]
-    local LocalFighter = Fighters and Fighters.LocalFighter
+    local function IsLocalItem(Item)
+        local Fighters = ControllerCache[RivalsAim.Fighter]
+        local LocalFighter = Fighters and Fighters.LocalFighter
 
-    for _, Value in Item do
-        if type(Value) == "table" and (Value == LocalFighter or rawget(Value, "Player") == LocalPlayer
-            or rawget(Value, "IsLocalPlayer") == true) then
-            return true
-        end
-    end
-    return rawget(Item, "Player") == LocalPlayer
-end
-
-local function DescribeLayout(Table)
-    local Lines = {}
-    for Key, Value in Table do
-        table.insert(Lines, ("    %s = %s"):format(tostring(Key), type(Value) == "table" and "table" or tostring(Value)))
-        if type(Value) == "table" then
-            for InnerKey, InnerValue in Value do
-                table.insert(Lines, ("      %s = %s"):format(tostring(InnerKey), tostring(InnerValue)))
+        for _, Value in Item do
+            if type(Value) == "table" and (Value == LocalFighter or rawget(Value, "Player") == LocalPlayer
+                or rawget(Value, "IsLocalPlayer") == true) then
+                return true
             end
         end
-    end
-    return table.concat(Lines, "\n", 1, math.min(#Lines, 60))
-end
-
-local function WriteSkin(Item, View)
-    ItemHook.Calls += 1
-    if type(Item) ~= "table" or type(View) ~= "table" then
-        error("the weapon data has an unknown layout", 0)
-    elseif not IsLocalItem(Item) then
-        return
+        return rawget(Item, "Player") == LocalPlayer
     end
 
-    ItemHook.Layout = ItemHook.Layout or DescribeLayout(View)
-    local Data = View[ItemHook.Keys.Data]
-    local Current = type(Data) == "table" and Data[ItemHook.Keys.Name]
-    if type(Current) ~= "string" then
-        error("the weapon data has an unknown layout", 0)
-    end
-
-    local Found = CatalogInfo.Found
-    local CurrentEntry = Found.Entries[Current]
-    local Weapon = Catalog.Skins[Current] and Current or (type(CurrentEntry) == "table" and CurrentEntry[Found.WeaponField])
-    local Skin = Weapon and SelectedSkins[Weapon]
-    if not Skin or not Found.Entries[Skin] then
-        return
-    end
-
-    local Cosmetic = table.clone(Found.Entries[Skin])
-    Cosmetic.Name = Skin
-    Cosmetic.Seed = Cosmetic.Seed or 1
-    Data[ItemHook.Keys.Name] = Skin
-    Data[ItemHook.Keys.Skin] = Cosmetic
-    ItemHook.Changed += 1
-end
-
-local function InstallItemHook()
-    local Module, EnumModule = FindModule(RivalsItem.Module), FindModule(RivalsItem.EnumModule)
-    if not Module or not EnumModule then
-        error((Module and RivalsItem.EnumModule or RivalsItem.Module) .. " was not found", 0)
-    end
-
-    local Class, Enums = RequireGameModule(Module), RequireGameModule(EnumModule)
-    local Original = type(Class) == "table" and rawget(Class, RivalsItem.CreateView)
-    if type(Original) ~= "function" or type(Enums) ~= "table" or type(Enums.ToEnum) ~= "function" then
-        error(RivalsItem.Module .. " has an unknown layout", 0)
-    end
-
-    local Keys = {}
-    for Key, Name in RivalsItem.Keys do
-        Keys[Key] = Enums:ToEnum(Name)
-        if Keys[Key] == nil then
-            error(RivalsItem.EnumModule .. " has an unknown layout", 0)
+    local function DescribeLayout(Table)
+        local Lines = {}
+        for Key, Value in Table do
+            table.insert(Lines, ("    %s = %s"):format(tostring(Key), type(Value) == "table" and "table" or tostring(Value)))
+            if type(Value) == "table" then
+                for InnerKey, InnerValue in Value do
+                    table.insert(Lines, ("      %s = %s"):format(tostring(InnerKey), tostring(InnerValue)))
+                end
+            end
         end
+        return table.concat(Lines, "\n", 1, math.min(#Lines, 60))
     end
-    pcall(GetController, RivalsAim.Fighter)
 
-    local function Wrapper(Item, View, ...)
-        if Toggles.SkinsEnabled.Value and not Library.Unloaded then
-            local Written, Problem = pcall(WriteSkin, Item, View)
-            if not Written then
+    local function WriteSkin(Item, View)
+        ItemHook.Calls += 1
+        if type(Item) ~= "table" or type(View) ~= "table" then
+            error("the weapon data has an unknown layout", 0)
+        elseif not IsLocalItem(Item) then
+            return
+        end
+
+        ItemHook.Layout = ItemHook.Layout or DescribeLayout(View)
+        local Data = View[ItemHook.Keys.Data]
+        local Current = type(Data) == "table" and Data[ItemHook.Keys.Name]
+        if type(Current) ~= "string" then
+            error("the weapon data has an unknown layout", 0)
+        end
+
+        local Found = CatalogInfo.Found
+        local CurrentEntry = Found.Entries[Current]
+        local Weapon = Catalog.Skins[Current] and Current or (type(CurrentEntry) == "table" and CurrentEntry[Found.WeaponField])
+        local Skin = Weapon and SelectedSkins[Weapon]
+        if not Skin or not Found.Entries[Skin] then
+            return
+        end
+
+        local Cosmetic = table.clone(Found.Entries[Skin])
+        Cosmetic.Name = Skin
+        Cosmetic.Seed = Cosmetic.Seed or 1
+        Data[ItemHook.Keys.Name] = Skin
+        Data[ItemHook.Keys.Skin] = Cosmetic
+        ItemHook.Changed += 1
+    end
+
+    local function InstallItemHook()
+        local Module, EnumModule = FindModule(RivalsItem.Module), FindModule(RivalsItem.EnumModule)
+        if not Module or not EnumModule then
+            error((Module and RivalsItem.EnumModule or RivalsItem.Module) .. " was not found", 0)
+        end
+
+        local Class, Enums = RequireGameModule(Module), RequireGameModule(EnumModule)
+        local Original = type(Class) == "table" and rawget(Class, RivalsItem.CreateView)
+        if type(Original) ~= "function" or type(Enums) ~= "table" or type(Enums.ToEnum) ~= "function" then
+            error(RivalsItem.Module .. " has an unknown layout", 0)
+        end
+
+        local Keys = {}
+        for Key, Name in RivalsItem.Keys do
+            Keys[Key] = Enums:ToEnum(Name)
+            if Keys[Key] == nil then
+                error(RivalsItem.EnumModule .. " has an unknown layout", 0)
+            end
+        end
+        pcall(GetController, RivalsAim.Fighter)
+
+        local function Wrapper(Item, View, ...)
+            if Toggles.SkinsEnabled.Value and not Library.Unloaded then
+                local Written, Problem = pcall(WriteSkin, Item, View)
+                if not Written then
+                    ItemHook.Status = tostring(Problem)
+                end
+            end
+            return Original(Item, View, ...)
+        end
+
+        if not SetTableEntry(Class, RivalsItem.CreateView, Wrapper) then
+            error(RivalsItem.Module .. " cannot be changed by this executor", 0)
+        end
+        ItemHook.Class, ItemHook.Original, ItemHook.Wrapper, ItemHook.Keys = Class, Original, Wrapper, Keys
+        ItemHook.Status = "ready"
+    end
+
+    function StartItemHook()
+        if not ItemHook.Class then
+            local Installed, Problem = pcall(InstallItemHook)
+            if not Installed then
                 ItemHook.Status = tostring(Problem)
             end
         end
-        return Original(Item, View, ...)
     end
 
-    if not SetTableEntry(Class, RivalsItem.CreateView, Wrapper) then
-        error(RivalsItem.Module .. " cannot be changed by this executor", 0)
+    local function StopItemHook()
+        if ItemHook.Class and rawget(ItemHook.Class, RivalsItem.CreateView) == ItemHook.Wrapper then
+            SetTableEntry(ItemHook.Class, RivalsItem.CreateView, ItemHook.Original)
+        end
+        ItemHook.Class, ItemHook.Status = nil, "not started"
     end
-    ItemHook.Class, ItemHook.Original, ItemHook.Wrapper, ItemHook.Keys = Class, Original, Wrapper, Keys
-    ItemHook.Status = "ready"
-end
 
-local function StartItemHook()
-    if not ItemHook.Class then
-        local Installed, Problem = pcall(InstallItemHook)
-        if not Installed then
-            ItemHook.Status = tostring(Problem)
+    function DescribeSkinCoverage(Weapon, Skin)
+        if ItemHook.Status == "ready" then
+            return "model, sounds and effects"
+        elseif #PairObjects(EffectIndex, Weapon, Skin) > 0 or next(ReplacedData[Weapon] or {}) then
+            return "model and some effects"
+        end
+        return "model only"
+    end
+
+    function SaveSkins()
+        if HasFileSystem then
+            if not isfolder(Config.Folder) then
+                makefolder(Config.Folder)
+            end
+            writefile(SkinFile, HttpService:JSONEncode({ Enabled = Toggles.SkinsEnabled.Value, Skins = SelectedSkins }))
         end
     end
-end
 
-local function StopItemHook()
-    if ItemHook.Class and rawget(ItemHook.Class, RivalsItem.CreateView) == ItemHook.Wrapper then
-        SetTableEntry(ItemHook.Class, RivalsItem.CreateView, ItemHook.Original)
-    end
-    ItemHook.Class, ItemHook.Status = nil, "not started"
-end
-
-local function DescribeSkinCoverage(Weapon, Skin)
-    if ItemHook.Status == "ready" then
-        return "model, sounds and effects"
-    elseif #PairObjects(EffectIndex, Weapon, Skin) > 0 or next(ReplacedData[Weapon] or {}) then
-        return "model and some effects"
-    end
-    return "model only"
-end
-
-local function SaveSkins()
-    if HasFileSystem then
-        if not isfolder(Config.Folder) then
-            makefolder(Config.Folder)
+    function LoadSkins()
+        if not HasFileSystem or not isfile(SkinFile) then
+            return false
         end
-        writefile(SkinFile, HttpService:JSONEncode({ Enabled = Toggles.SkinsEnabled.Value, Skins = SelectedSkins }))
-    end
-end
 
-local function LoadSkins()
-    if not HasFileSystem or not isfile(SkinFile) then
-        return false
-    end
-
-    local Decoded, Saved = pcall(HttpService.JSONDecode, HttpService, readfile(SkinFile))
-    if not Decoded or type(Saved) ~= "table" then
-        return false
-    end
-
-    -- Earlier versions saved only the skins, and always applied them.
-    for Weapon, Skin in type(Saved.Skins) == "table" and Saved.Skins or Saved do
-        if type(Weapon) == "string" and type(Skin) == "string" then
-            SelectedSkins[Weapon] = Skin
+        local Decoded, Saved = pcall(HttpService.JSONDecode, HttpService, readfile(SkinFile))
+        if not Decoded or type(Saved) ~= "table" then
+            return false
         end
-    end
-    return type(Saved.Skins) ~= "table" or Saved.Enabled == true
-end
 
-local function ApplyAllSkins()
-    if not next(SelectedSkins) then
-        return
-    end
-
-    -- Right after joining a match the game may still be loading its modules and models.
-    local Problem
-    for _ = 1, SkinSearch.Retries do
-        if Catalog or Library.Unloaded or not Toggles.SkinsEnabled.Value then
-            break
+        -- Earlier versions saved only the skins, and always applied them.
+        for Weapon, Skin in type(Saved.Skins) == "table" and Saved.Skins or Saved do
+            if type(Weapon) == "string" and type(Skin) == "string" then
+                SelectedSkins[Weapon] = Skin
+            end
         end
-        local Built, Result = pcall(BuildCatalog)
-        if not Built then
-            Problem = Result
-            task.wait(SkinSearch.RetryDelay)
+        return type(Saved.Skins) ~= "table" or Saved.Enabled == true
+    end
+
+    function ApplyAllSkins()
+        if not next(SelectedSkins) then
+            return
+        end
+
+        -- Right after joining a match the game may still be loading its modules and models.
+        local Problem
+        for _ = 1, SkinSearch.Retries do
+            if Catalog or Library.Unloaded or not Toggles.SkinsEnabled.Value then
+                break
+            end
+            local Built, Result = pcall(BuildCatalog)
+            if not Built then
+                Problem = Result
+                task.wait(SkinSearch.RetryDelay)
+            end
+        end
+        if Library.Unloaded or not Toggles.SkinsEnabled.Value then
+            return
+        elseif not Catalog then
+            Library:Notify("Saved skins were not applied: " .. tostring(Problem), 8)
+            return
+        end
+
+        StartItemHook()
+        for Weapon, Skin in SelectedSkins do
+            if Catalog.Skins[Weapon] and table.find(Catalog.Skins[Weapon], Skin) then
+                ApplySelectedSkin(Weapon)
+            end
         end
     end
-    if Library.Unloaded or not Toggles.SkinsEnabled.Value then
-        return
-    elseif not Catalog then
-        Library:Notify("Saved skins were not applied: " .. tostring(Problem), 8)
-        return
-    end
 
-    StartItemHook()
-    for Weapon, Skin in SelectedSkins do
-        if Catalog.Skins[Weapon] and table.find(Catalog.Skins[Weapon], Skin) then
-            ApplySelectedSkin(Weapon)
+    function RestoreAllSkins()
+        StopItemHook()
+        for Template in ReplacedTemplates do
+            RestoreTemplate(Template)
         end
-    end
-end
-
-local function RestoreAllSkins()
-    StopItemHook()
-    for Template in ReplacedTemplates do
-        RestoreTemplate(Template)
-    end
-    for Weapon in ReplacedData do
-        RestoreData(Weapon)
+        for Weapon in ReplacedData do
+            RestoreData(Weapon)
+        end
     end
 end
 
 --// Skin panel \\--
-local DefaultSkin = "Default"
-local Panel
-local PanelColors = {
-    Back = Color3.new(0, 0, 0),
-    Cell = Color3.fromRGB(12, 12, 12),
-    Selected = Color3.fromRGB(38, 38, 38),
-    Border = Color3.fromRGB(45, 45, 45),
-    Text = Color3.new(1, 1, 1),
-    Muted = Color3.fromRGB(150, 150, 150),
-}
+local SkinsWereEnabled
+do
+    local DefaultSkin = "Default"
+    local Panel
+    local PanelColors = {
+        Back = Color3.new(0, 0, 0),
+        Cell = Color3.fromRGB(12, 12, 12),
+        Selected = Color3.fromRGB(38, 38, 38),
+        Border = Color3.fromRGB(45, 45, 45),
+        Text = Color3.new(1, 1, 1),
+        Muted = Color3.fromRGB(150, 150, 150),
+    }
 
-local function CreateElement(ClassName, Properties, Radius)
-    local Element = Instance.new(ClassName)
-    Element.BorderSizePixel = 0
-    for Property, Value in Properties do
-        Element[Property] = Value
-    end
-    if Radius then
-        local Corner = Instance.new("UICorner")
-        Corner.CornerRadius = UDim.new(0, Radius)
-        Corner.Parent = Element
-    end
-    return Element
-end
-
-local function AddBorder(Element, Color)
-    local Border = Instance.new("UIStroke")
-    Border.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-    Border.Color = Color
-    Border.Thickness = 1
-    Border.Parent = Element
-    return Border
-end
-
-local function CreateButton(Parent, Text, OnClick)
-    local Button = CreateElement("TextButton", {
-        BackgroundColor3 = PanelColors.Cell,
-        AutoButtonColor = true,
-        Font = Enum.Font.Code,
-        Text = Text,
-        TextColor3 = PanelColors.Text,
-        TextSize = 14,
-        Parent = Parent,
-    }, 4)
-    Button.Activated:Connect(OnClick)
-    return Button
-end
-
-local function CreateList(Parent, Left, Width)
-    return CreateElement("ScrollingFrame", {
-        BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(Left, 40),
-        Size = UDim2.new(0, Width, 1, -48),
-        CanvasSize = UDim2.new(),
-        ScrollingDirection = Enum.ScrollingDirection.Y,
-        ScrollBarThickness = 3,
-        ScrollBarImageColor3 = PanelColors.Muted,
-        Parent = Parent,
-    })
-end
-
--- The original parts of a replaced weapon are kept aside, so "Default" still shows the normal look.
-local function GetPictureParts(Weapon, Skin)
-    if Skin ~= DefaultSkin then
-        return PairTemplates(Weapon, Skin)[1].Skin:GetChildren()
-    end
-
-    local Template = PairTemplates(Weapon, Catalog.Skins[Weapon][1])[1].Weapon
-    local Saved = ReplacedTemplates[Template]
-    return Saved and Saved.Children or Template:GetChildren()
-end
-
-local function DrawPicture(Viewport, Weapon, Skin)
-    Viewport:ClearAllChildren()
-
-    local Model = Instance.new("Model")
-    for _, Child in GetPictureParts(Weapon, Skin) do
-        local Copy = Child:Clone()
-        if Copy then
-            Copy.Parent = Model
+    local function CreateElement(ClassName, Properties, Radius)
+        local Element = Instance.new(ClassName)
+        Element.BorderSizePixel = 0
+        for Property, Value in Properties do
+            Element[Property] = Value
         end
-    end
-    for _, Part in Model:GetDescendants() do
-        if Part:IsA("BasePart") and ArmSearch.Names[(Part.Name:lower():gsub("%A", ""))] then
-            Part:Destroy()
+        if Radius then
+            local Corner = Instance.new("UICorner")
+            Corner.CornerRadius = UDim.new(0, Radius)
+            Corner.Parent = Element
         end
-    end
-    Model.Parent = Viewport
-
-    -- Seen from its thinnest horizontal side, which is the side view of a gun.
-    local Frame, Size = Model:GetBoundingBox()
-    local Side = Size.X <= Size.Z and Frame.XVector or Frame.ZVector
-    local HalfWidth = math.max(Size.X, Size.Z, 0.1) / 2
-    local HalfHeight = math.max(Size.Y, 0.1) / 2
-
-    local Camera = Instance.new("Camera")
-    Camera.FieldOfView = 30
-    local Slope = math.tan(math.rad(Camera.FieldOfView / 2))
-    local Aspect = Viewport.AbsoluteSize.X / math.max(Viewport.AbsoluteSize.Y, 1)
-    local Distance = math.max(HalfHeight / Slope, HalfWidth / (Slope * Aspect)) * 1.15 + math.min(Size.X, Size.Z) / 2
-    Camera.CFrame = CFrame.lookAt(Frame.Position + Side * Distance, Frame.Position)
-    Camera.Parent = Viewport
-    Viewport.CurrentCamera = Camera
-end
-
-local function CreateViewport(Parent, Position, Size)
-    return CreateElement("ViewportFrame", {
-        BackgroundTransparency = 1,
-        Position = Position,
-        Size = Size,
-        LightColor = Color3.new(1, 1, 1),
-        Ambient = Color3.fromRGB(190, 190, 190),
-        Parent = Parent,
-    })
-end
-
-local PicturesPerFrame = 2
-local CellHeight, CellGap = 78, 6
-local PictureRuns = {}
-
-local function FillList(List, Columns, Names, GetPicture, OnClick)
-    for _, Child in List:GetChildren() do
-        Child:Destroy()
+        return Element
     end
 
-    local CellWidth = math.floor((List.Size.X.Offset - 8 - CellGap * (Columns - 1)) / Columns)
-    local Pictures = {}
-    for Index, Name in Names do
-        local Column, Row = (Index - 1) % Columns, math.floor((Index - 1) / Columns)
-        local Cell = CreateButton(List, "", function()
-            OnClick(Name)
+    local function AddBorder(Element, Color)
+        local Border = Instance.new("UIStroke")
+        Border.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        Border.Color = Color
+        Border.Thickness = 1
+        Border.Parent = Element
+        return Border
+    end
+
+    local function CreateButton(Parent, Text, OnClick)
+        local Button = CreateElement("TextButton", {
+            BackgroundColor3 = PanelColors.Cell,
+            AutoButtonColor = true,
+            Font = Enum.Font.Code,
+            Text = Text,
+            TextColor3 = PanelColors.Text,
+            TextSize = 14,
+            Parent = Parent,
+        }, 4)
+        Button.Activated:Connect(OnClick)
+        return Button
+    end
+
+    local function CreateList(Parent, Left, Width)
+        return CreateElement("ScrollingFrame", {
+            BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(Left, 40),
+            Size = UDim2.new(0, Width, 1, -48),
+            CanvasSize = UDim2.new(),
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+            ScrollBarThickness = 3,
+            ScrollBarImageColor3 = PanelColors.Muted,
+            Parent = Parent,
+        })
+    end
+
+    -- The original parts of a replaced weapon are kept aside, so "Default" still shows the normal look.
+    local function GetPictureParts(Weapon, Skin)
+        if Skin ~= DefaultSkin then
+            return PairTemplates(Weapon, Skin)[1].Skin:GetChildren()
+        end
+
+        local Template = PairTemplates(Weapon, Catalog.Skins[Weapon][1])[1].Weapon
+        local Saved = ReplacedTemplates[Template]
+        return Saved and Saved.Children or Template:GetChildren()
+    end
+
+    local function DrawPicture(Viewport, Weapon, Skin)
+        Viewport:ClearAllChildren()
+
+        local Model = Instance.new("Model")
+        for _, Child in GetPictureParts(Weapon, Skin) do
+            local Copy = Child:Clone()
+            if Copy then
+                Copy.Parent = Model
+            end
+        end
+        for _, Part in Model:GetDescendants() do
+            if Part:IsA("BasePart") and ArmSearch.Names[(Part.Name:lower():gsub("%A", ""))] then
+                Part:Destroy()
+            end
+        end
+        Model.Parent = Viewport
+
+        -- Seen from its thinnest horizontal side, which is the side view of a gun.
+        local Frame, Size = Model:GetBoundingBox()
+        local Side = Size.X <= Size.Z and Frame.XVector or Frame.ZVector
+        local HalfWidth = math.max(Size.X, Size.Z, 0.1) / 2
+        local HalfHeight = math.max(Size.Y, 0.1) / 2
+
+        local Camera = Instance.new("Camera")
+        Camera.FieldOfView = 30
+        local Slope = math.tan(math.rad(Camera.FieldOfView / 2))
+        local Aspect = Viewport.AbsoluteSize.X / math.max(Viewport.AbsoluteSize.Y, 1)
+        local Distance = math.max(HalfHeight / Slope, HalfWidth / (Slope * Aspect)) * 1.15 + math.min(Size.X, Size.Z) / 2
+        Camera.CFrame = CFrame.lookAt(Frame.Position + Side * Distance, Frame.Position)
+        Camera.Parent = Viewport
+        Viewport.CurrentCamera = Camera
+    end
+
+    local function CreateViewport(Parent, Position, Size)
+        return CreateElement("ViewportFrame", {
+            BackgroundTransparency = 1,
+            Position = Position,
+            Size = Size,
+            LightColor = Color3.new(1, 1, 1),
+            Ambient = Color3.fromRGB(190, 190, 190),
+            Parent = Parent,
+        })
+    end
+
+    local PicturesPerFrame = 2
+    local CellHeight, CellGap = 78, 6
+    local PictureRuns = {}
+
+    local function FillList(List, Columns, Names, GetPicture, OnClick)
+        for _, Child in List:GetChildren() do
+            Child:Destroy()
+        end
+
+        local CellWidth = math.floor((List.Size.X.Offset - 8 - CellGap * (Columns - 1)) / Columns)
+        local Pictures = {}
+        for Index, Name in Names do
+            local Column, Row = (Index - 1) % Columns, math.floor((Index - 1) / Columns)
+            local Cell = CreateButton(List, "", function()
+                OnClick(Name)
+            end)
+            Cell.Name = Name
+            Cell.Position = UDim2.fromOffset(2 + Column * (CellWidth + CellGap), 2 + Row * (CellHeight + CellGap))
+            Cell.Size = UDim2.fromOffset(CellWidth, CellHeight)
+            AddBorder(Cell, PanelColors.Border).Name = "Border"
+
+            CreateElement("TextLabel", {
+                Name = "Title",
+                BackgroundTransparency = 1,
+                Position = UDim2.new(0, 4, 1, -20),
+                Size = UDim2.new(1, -8, 0, 18),
+                Font = Enum.Font.Code,
+                Text = Name,
+                TextColor3 = PanelColors.Text,
+                TextSize = 12,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                Parent = Cell,
+            })
+            CreateElement("Frame", {
+                Name = "InUse",
+                BackgroundColor3 = PanelColors.Text,
+                Position = UDim2.new(1, -12, 0, 6),
+                Size = UDim2.fromOffset(6, 6),
+                Visible = false,
+                Parent = Cell,
+            }, 3)
+            Pictures[Index] = CreateViewport(Cell, UDim2.fromOffset(4, 4), UDim2.new(1, -8, 1, -24))
+        end
+
+        List.CanvasSize = UDim2.fromOffset(0, math.ceil(#Names / Columns) * (CellHeight + CellGap))
+        List.CanvasPosition = Vector2.zero
+
+        -- Drawn a few per frame so a long list does not freeze the game.
+        local Run = {}
+        PictureRuns[List] = Run
+        task.spawn(function()
+            for Index, Name in Names do
+                if Index > 1 and (Index - 1) % PicturesPerFrame == 0 then
+                    task.wait()
+                end
+                if PictureRuns[List] ~= Run or Library.Unloaded then
+                    return
+                end
+                DrawPicture(Pictures[Index], GetPicture(Name))
+            end
         end)
-        Cell.Name = Name
-        Cell.Position = UDim2.fromOffset(2 + Column * (CellWidth + CellGap), 2 + Row * (CellHeight + CellGap))
-        Cell.Size = UDim2.fromOffset(CellWidth, CellHeight)
-        AddBorder(Cell, PanelColors.Border).Name = "Border"
+    end
+
+    local function MarkList(List, Selected, IsInUse)
+        for _, Cell in List:GetChildren() do
+            local IsSelected = Cell.Name == Selected
+            Cell.BackgroundColor3 = IsSelected and PanelColors.Selected or PanelColors.Cell
+            Cell.Border.Color = IsSelected and PanelColors.Text or PanelColors.Border
+            Cell.InUse.Visible = IsInUse(Cell.Name)
+        end
+    end
+
+    local function RefreshPanel()
+        MarkList(Panel.WeaponList, Panel.Weapon, function(Name)
+            return SelectedSkins[Name] ~= nil
+        end)
+        MarkList(Panel.SkinList, Panel.Skin, function(Name)
+            return (SelectedSkins[Panel.Weapon] or DefaultSkin) == Name
+        end)
+        Panel.Title.Text = Panel.Weapon .. "\n" .. Panel.Skin
+    end
+
+    local function SelectSkin(Skin)
+        Panel.Skin = Skin
+        Panel.Status.Text = ""
+        DrawPicture(Panel.Preview, Panel.Weapon, Skin)
+        RefreshPanel()
+    end
+
+    local function SelectWeapon(Weapon)
+        Panel.Weapon = Weapon
+
+        local Names = { DefaultSkin }
+        table.move(Catalog.Skins[Weapon], 1, #Catalog.Skins[Weapon], 2, Names)
+        FillList(Panel.SkinList, 2, Names, function(Skin)
+            return Weapon, Skin
+        end, SelectSkin)
+        SelectSkin(table.find(Names, SelectedSkins[Weapon]) and SelectedSkins[Weapon] or DefaultSkin)
+    end
+
+    local function ConfirmSkin()
+        SelectedSkins[Panel.Weapon] = Panel.Skin ~= DefaultSkin and Panel.Skin or nil
+        StartItemHook()
+        ApplySelectedSkin(Panel.Weapon)
+        SaveSkins()
+        RefreshPanel()
+        Panel.Status.Text = Panel.Skin == DefaultSkin and "Normal look set. Respawn to see it"
+            or ("Set: %s. Respawn to see it"):format(DescribeSkinCoverage(Panel.Weapon, Panel.Skin))
+    end
+
+    local function ClosePanel()
+        Panel.Gui.Enabled = false
+        IsPanelOpen = false
+        if not Library.Toggled then
+            task.spawn(Library.Toggle, Library)
+        end
+    end
+
+    local function CreatePanel()
+        local Gui = Instance.new("ScreenGui")
+        Gui.Name = "SkinPanel"
+        Gui.ResetOnSpawn = false
+        Gui.DisplayOrder = 1001
+        Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        Gui.Enabled = false
+        ParentGui(Gui)
+
+        local FreeHeight = ScreenHeight - TopInset.Y - BottomInset.Y
+        local Back = CreateElement("Frame", {
+            Name = "Back",
+            Active = true,
+            BackgroundColor3 = PanelColors.Back,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.fromOffset(620, math.clamp(FreeHeight - 10, 220, 460)),
+            Parent = Gui,
+        }, 8)
+        AddBorder(Back, PanelColors.Border)
 
         CreateElement("TextLabel", {
-            Name = "Title",
             BackgroundTransparency = 1,
-            Position = UDim2.new(0, 4, 1, -20),
-            Size = UDim2.new(1, -8, 0, 18),
+            Position = UDim2.fromOffset(14, 0),
+            Size = UDim2.new(1, -70, 0, 38),
             Font = Enum.Font.Code,
-            Text = Name,
+            Text = "SKIN CHANGER",
             TextColor3 = PanelColors.Text,
-            TextSize = 12,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            Parent = Cell,
+            TextSize = 18,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Parent = Back,
         })
-        CreateElement("Frame", {
-            Name = "InUse",
-            BackgroundColor3 = PanelColors.Text,
-            Position = UDim2.new(1, -12, 0, 6),
-            Size = UDim2.fromOffset(6, 6),
-            Visible = false,
-            Parent = Cell,
-        }, 3)
-        Pictures[Index] = CreateViewport(Cell, UDim2.fromOffset(4, 4), UDim2.new(1, -8, 1, -24))
+
+        local Close = CreateButton(Back, "X", ClosePanel)
+        Close.Position = UDim2.new(1, -38, 0, 5)
+        Close.Size = UDim2.fromOffset(30, 28)
+        -- Modal frees the mouse while the panel is open in first person.
+        Close.Modal = true
+
+        local WeaponList = CreateList(Back, 8, 146)
+        local SkinList = CreateList(Back, 162, 256)
+        local Preview = CreateViewport(Back, UDim2.fromOffset(426, 40), UDim2.new(1, -434, 1, -178))
+
+        local Title = CreateElement("TextLabel", {
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0, 426, 1, -134),
+            Size = UDim2.new(1, -434, 0, 36),
+            Font = Enum.Font.Code,
+            Text = "",
+            TextColor3 = PanelColors.Text,
+            TextSize = 14,
+            TextWrapped = true,
+            Parent = Back,
+        })
+
+        local Confirm = CreateButton(Back, "Confirm", ConfirmSkin)
+        AddBorder(Confirm, PanelColors.Text)
+        Confirm.Position = UDim2.new(0, 426, 1, -94)
+        Confirm.Size = UDim2.new(1, -434, 0, 40)
+        Confirm.TextSize = 16
+
+        local Status = CreateElement("TextLabel", {
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0, 426, 1, -50),
+            Size = UDim2.new(1, -434, 0, 42),
+            Font = Enum.Font.Code,
+            Text = "",
+            TextColor3 = PanelColors.Muted,
+            TextSize = 12,
+            TextWrapped = true,
+            Parent = Back,
+        })
+
+        Panel = {
+            Gui = Gui,
+            WeaponList = WeaponList,
+            SkinList = SkinList,
+            Preview = Preview,
+            Title = Title,
+            Status = Status,
+        }
     end
 
-    List.CanvasSize = UDim2.fromOffset(0, math.ceil(#Names / Columns) * (CellHeight + CellGap))
-    List.CanvasPosition = Vector2.zero
-
-    -- Drawn a few per frame so a long list does not freeze the game.
-    local Run = {}
-    PictureRuns[List] = Run
-    task.spawn(function()
-        for Index, Name in Names do
-            if Index > 1 and (Index - 1) % PicturesPerFrame == 0 then
-                task.wait()
-            end
-            if PictureRuns[List] ~= Run or Library.Unloaded then
+    local function OpenPanel()
+        if not Catalog then
+            local Built, Problem = pcall(BuildCatalog)
+            if not Built then
+                Library:Notify("Skin changer: " .. tostring(Problem) .. ". Use Copy debug info in Settings", 8)
                 return
             end
-            DrawPicture(Pictures[Index], GetPicture(Name))
         end
-    end)
-end
 
-local function MarkList(List, Selected, IsInUse)
-    for _, Cell in List:GetChildren() do
-        local IsSelected = Cell.Name == Selected
-        Cell.BackgroundColor3 = IsSelected and PanelColors.Selected or PanelColors.Cell
-        Cell.Border.Color = IsSelected and PanelColors.Text or PanelColors.Border
-        Cell.InUse.Visible = IsInUse(Cell.Name)
-    end
-end
+        if not Panel then
+            CreatePanel()
+            FillList(Panel.WeaponList, 1, Catalog.Weapons, function(Weapon)
+                return Weapon, DefaultSkin
+            end, SelectWeapon)
+            SelectWeapon(Catalog.Weapons[1])
+            Panel.Status.Text = CatalogInfo.Missing > 0
+                and ("%d skins are hidden because their models are not loaded"):format(CatalogInfo.Missing) or ""
+        end
 
-local function RefreshPanel()
-    MarkList(Panel.WeaponList, Panel.Weapon, function(Name)
-        return SelectedSkins[Name] ~= nil
-    end)
-    MarkList(Panel.SkinList, Panel.Skin, function(Name)
-        return (SelectedSkins[Panel.Weapon] or DefaultSkin) == Name
-    end)
-    Panel.Title.Text = Panel.Weapon .. "\n" .. Panel.Skin
-end
-
-local function SelectSkin(Skin)
-    Panel.Skin = Skin
-    Panel.Status.Text = ""
-    DrawPicture(Panel.Preview, Panel.Weapon, Skin)
-    RefreshPanel()
-end
-
-local function SelectWeapon(Weapon)
-    Panel.Weapon = Weapon
-
-    local Names = { DefaultSkin }
-    table.move(Catalog.Skins[Weapon], 1, #Catalog.Skins[Weapon], 2, Names)
-    FillList(Panel.SkinList, 2, Names, function(Skin)
-        return Weapon, Skin
-    end, SelectSkin)
-    SelectSkin(table.find(Names, SelectedSkins[Weapon]) and SelectedSkins[Weapon] or DefaultSkin)
-end
-
-local function ConfirmSkin()
-    SelectedSkins[Panel.Weapon] = Panel.Skin ~= DefaultSkin and Panel.Skin or nil
-    StartItemHook()
-    ApplySelectedSkin(Panel.Weapon)
-    SaveSkins()
-    RefreshPanel()
-    Panel.Status.Text = Panel.Skin == DefaultSkin and "Normal look set. Respawn to see it"
-        or ("Set: %s. Respawn to see it"):format(DescribeSkinCoverage(Panel.Weapon, Panel.Skin))
-end
-
-local function ClosePanel()
-    Panel.Gui.Enabled = false
-    IsPanelOpen = false
-    if not Library.Toggled then
-        task.spawn(Library.Toggle, Library)
-    end
-end
-
-local function CreatePanel()
-    local Gui = Instance.new("ScreenGui")
-    Gui.Name = "SkinPanel"
-    Gui.ResetOnSpawn = false
-    Gui.DisplayOrder = 1001
-    Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    Gui.Enabled = false
-    ParentGui(Gui)
-
-    local FreeHeight = ScreenHeight - TopInset.Y - BottomInset.Y
-    local Back = CreateElement("Frame", {
-        Name = "Back",
-        Active = true,
-        BackgroundColor3 = PanelColors.Back,
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(620, math.clamp(FreeHeight - 10, 220, 460)),
-        Parent = Gui,
-    }, 8)
-    AddBorder(Back, PanelColors.Border)
-
-    CreateElement("TextLabel", {
-        BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(14, 0),
-        Size = UDim2.new(1, -70, 0, 38),
-        Font = Enum.Font.Code,
-        Text = "SKIN CHANGER",
-        TextColor3 = PanelColors.Text,
-        TextSize = 18,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Parent = Back,
-    })
-
-    local Close = CreateButton(Back, "X", ClosePanel)
-    Close.Position = UDim2.new(1, -38, 0, 5)
-    Close.Size = UDim2.fromOffset(30, 28)
-    -- Modal frees the mouse while the panel is open in first person.
-    Close.Modal = true
-
-    local WeaponList = CreateList(Back, 8, 146)
-    local SkinList = CreateList(Back, 162, 256)
-    local Preview = CreateViewport(Back, UDim2.fromOffset(426, 40), UDim2.new(1, -434, 1, -178))
-
-    local Title = CreateElement("TextLabel", {
-        BackgroundTransparency = 1,
-        Position = UDim2.new(0, 426, 1, -134),
-        Size = UDim2.new(1, -434, 0, 36),
-        Font = Enum.Font.Code,
-        Text = "",
-        TextColor3 = PanelColors.Text,
-        TextSize = 14,
-        TextWrapped = true,
-        Parent = Back,
-    })
-
-    local Confirm = CreateButton(Back, "Confirm", ConfirmSkin)
-    AddBorder(Confirm, PanelColors.Text)
-    Confirm.Position = UDim2.new(0, 426, 1, -94)
-    Confirm.Size = UDim2.new(1, -434, 0, 40)
-    Confirm.TextSize = 16
-
-    local Status = CreateElement("TextLabel", {
-        BackgroundTransparency = 1,
-        Position = UDim2.new(0, 426, 1, -50),
-        Size = UDim2.new(1, -434, 0, 42),
-        Font = Enum.Font.Code,
-        Text = "",
-        TextColor3 = PanelColors.Muted,
-        TextSize = 12,
-        TextWrapped = true,
-        Parent = Back,
-    })
-
-    Panel = {
-        Gui = Gui,
-        WeaponList = WeaponList,
-        SkinList = SkinList,
-        Preview = Preview,
-        Title = Title,
-        Status = Status,
-    }
-end
-
-local function OpenPanel()
-    if not Catalog then
-        local Built, Problem = pcall(BuildCatalog)
-        if not Built then
-            Library:Notify("Skin changer: " .. tostring(Problem) .. ". Use Copy debug info in Settings", 8)
-            return
+        Panel.Gui.Enabled = true
+        IsPanelOpen = true
+        if Library.Toggled then
+            task.spawn(Library.Toggle, Library)
         end
     end
 
-    if not Panel then
-        CreatePanel()
-        FillList(Panel.WeaponList, 1, Catalog.Weapons, function(Weapon)
-            return Weapon, DefaultSkin
-        end, SelectWeapon)
-        SelectWeapon(Catalog.Weapons[1])
-        Panel.Status.Text = CatalogInfo.Missing > 0
-            and ("%d skins are hidden because their models are not loaded"):format(CatalogInfo.Missing) or ""
-    end
+    SkinOptions:AddButton({
+        Text = "Open panel",
+        Func = OpenPanel,
+    })
+    SkinOptions:SetupDependencies({ { Toggles.SkinsEnabled, true } })
 
-    Panel.Gui.Enabled = true
-    IsPanelOpen = true
-    if Library.Toggled then
-        task.spawn(Library.Toggle, Library)
-    end
-end
+    SkinsWereEnabled = LoadSkins()
 
-SkinOptions:AddButton({
-    Text = "Open panel",
-    Func = OpenPanel,
-})
-SkinOptions:SetupDependencies({ { Toggles.SkinsEnabled, true } })
+    Toggles.SkinsEnabled:OnChanged(function()
+        SaveSkins()
+        if Toggles.SkinsEnabled.Value then
+            task.spawn(ApplyAllSkins)
+        else
+            RestoreAllSkins()
+        end
+    end)
 
-local SkinsWereEnabled = LoadSkins()
-
-Toggles.SkinsEnabled:OnChanged(function()
-    SaveSkins()
-    if Toggles.SkinsEnabled.Value then
-        task.spawn(ApplyAllSkins)
-    else
+    Library:OnUnload(function()
         RestoreAllSkins()
-    end
-end)
-
-Library:OnUnload(function()
-    RestoreAllSkins()
-    if Panel then
-        Panel.Gui:Destroy()
-    end
-end)
+        if Panel then
+            Panel.Gui:Destroy()
+        end
+    end)
+end
 
 --// Debug info \\--
-local function DescribeCosmetics()
-    if not Catalog then
-        local Built, Problem = pcall(BuildCatalog)
-        if not Built then
-            CatalogInfo.Problem = Problem
+local CopyDebugInfo
+do
+    local function DescribeCosmetics()
+        if not Catalog then
+            local Built, Problem = pcall(BuildCatalog)
+            if not Built then
+                CatalogInfo.Problem = Problem
+            end
         end
-    end
 
-    local Lines = { "Cosmetics: " .. (Catalog and #Catalog.Weapons .. " weapons" or tostring(CatalogInfo.Problem)) }
-    if CatalogInfo.Module then
-        table.insert(Lines, "Module " .. CatalogInfo.Module:GetFullName())
-    end
-    if type(CatalogInfo.Cosmetics) ~= "table" then
+        local Lines = { "Cosmetics: " .. (Catalog and #Catalog.Weapons .. " weapons" or tostring(CatalogInfo.Problem)) }
+        if CatalogInfo.Module then
+            table.insert(Lines, "Module " .. CatalogInfo.Module:GetFullName())
+        end
+        if type(CatalogInfo.Cosmetics) ~= "table" then
+            return table.concat(Lines, "\n")
+        end
+
+        for Key, Value in CatalogInfo.Cosmetics do
+            local First = type(Value) == "table" and next(Value)
+            table.insert(Lines, ("  %s: %s%s"):format(tostring(Key), type(Value), First and ", first key " .. tostring(First) or ""))
+        end
+
+        local Found = CatalogInfo.Found
+        if Found then
+            table.insert(Lines, ("Type field %s, weapon field %s"):format(tostring(Found.TypeField), tostring(Found.WeaponField)))
+
+            local Counts, Examples = {}, {}
+            for Name, Entry in Found.Entries do
+                if type(Entry) == "table" then
+                    local Kind = tostring(Entry[Found.TypeField])
+                    Counts[Kind] = (Counts[Kind] or 0) + 1
+                    Examples[Kind] = Name
+                end
+            end
+            for Kind, Count in Counts do
+                table.insert(Lines, ("  type %s: %d, example %s"):format(Kind, Count, tostring(Examples[Kind])))
+                for Field, Value in Found.Entries[Examples[Kind]] do
+                    table.insert(Lines, ("    %s = %s"):format(tostring(Field), tostring(Value)))
+                end
+            end
+        end
+        table.insert(Lines, ("Skin sounds and effects: %s, weapons seen %d, changed %d"):format(ItemHook.Status, ItemHook.Calls, ItemHook.Changed))
+        table.insert(Lines, ItemHook.Layout)
+        if Catalog then
+            local EffectPairs = 0
+            for Weapon, Skins in Catalog.Skins do
+                for _, Skin in Skins do
+                    EffectPairs += #PairObjects(EffectIndex, Weapon, Skin)
+                end
+            end
+            table.insert(Lines, ("Effect folders %d, data tables %d"):format(EffectPairs, #DataTables))
+
+            local Weapon = Catalog.Weapons[1]
+            for _, Pair in PairTemplates(Weapon, Catalog.Skins[Weapon][1]) do
+                table.insert(Lines, ("Template %s <- %s"):format(Pair.Weapon:GetFullName(), Pair.Skin:GetFullName()))
+            end
+        end
+
         return table.concat(Lines, "\n")
     end
 
-    for Key, Value in CatalogInfo.Cosmetics do
-        local First = type(Value) == "table" and next(Value)
-        table.insert(Lines, ("  %s: %s%s"):format(tostring(Key), type(Value), First and ", first key " .. tostring(First) or ""))
-    end
+    local function DescribeFighters()
+        local Lines = {}
+        for _, Name in { RivalsAim.Fighter, RivalsAim.Spectate } do
+            local Loaded, Result = pcall(GetController, Name)
+            table.insert(Lines, ("%s: %s"):format(Name, Loaded and "found" or tostring(Result)))
+        end
 
-    local Found = CatalogInfo.Found
-    if Found then
-        table.insert(Lines, ("Type field %s, weapon field %s"):format(tostring(Found.TypeField), tostring(Found.WeaponField)))
+        local Fighters = ControllerCache[RivalsAim.Fighter]
+        local Fighter = Fighters and Fighters.LocalFighter
+        if type(Fighter) == "table" then
+            local Item = Fighter.EquippedItem
+            local Info = type(Item) == "table" and Item.Info
+            table.insert(Lines, ("LocalFighter: GetCameraData is a %s, item type %s"):format(
+                type(Fighter.GetCameraData), type(Info) == "table" and tostring(Info.Type) or "unknown"))
+        else
+            table.insert(Lines, "LocalFighter: " .. type(Fighter))
+        end
 
-        local Counts, Examples = {}, {}
-        for Name, Entry in Found.Entries do
-            if type(Entry) == "table" then
-                local Kind = tostring(Entry[Found.TypeField])
-                Counts[Kind] = (Counts[Kind] or 0) + 1
-                Examples[Kind] = Name
+        table.insert(Lines, ("Hands: %s, mesh problem: %s"):format(tostring(HandsStatusText), tostring(HandMeshProblem)))
+
+        table.insert(Lines, ("Triggerbot: %s, shoots with %s, %s"):format(
+            TriggerStatusText, ShootOrder[ShootIndex], ShootConfirmed and "damage seen" or "no damage seen yet"))
+        for Name, Object in { Fighter = Fighter, Item = type(Fighter) == "table" and Fighter.EquippedItem or nil } do
+            local Names = {}
+            for Method in CollectMethods(Object) do
+                table.insert(Names, Method)
+            end
+            table.sort(Names)
+            table.insert(Lines, ("%s functions: %s"):format(Name, table.concat(Names, ", ", 1, math.min(#Names, 120))))
+        end
+        for _, Player in Players:GetPlayers() do
+            local Other = Player ~= LocalPlayer and FindFighter(Player)
+            local Item = Other and Other.EquippedItem
+            if type(Item) == "table" then
+                table.insert(Lines, ("Enemy fighter found, held item name: %s"):format(tostring(Item.Name)))
+                break
             end
         end
-        for Kind, Count in Counts do
-            table.insert(Lines, ("  type %s: %d, example %s"):format(Kind, Count, tostring(Examples[Kind])))
-            for Field, Value in Found.Entries[Examples[Kind]] do
-                table.insert(Lines, ("    %s = %s"):format(tostring(Field), tostring(Value)))
+
+        local Members, DuelReadable = GetDuelMembers()
+        local Counts = {}
+        for _, Player in Players:GetPlayers() do
+            local Relation = Player ~= LocalPlayer and (GetRelation(Player, Members, DuelReadable) or "Not in duel")
+            if Relation then
+                Counts[Relation] = (Counts[Relation] or 0) + 1
             end
         end
-    end
-    table.insert(Lines, ("Skin sounds and effects: %s, weapons seen %d, changed %d"):format(ItemHook.Status, ItemHook.Calls, ItemHook.Changed))
-    table.insert(Lines, ItemHook.Layout)
-    if Catalog then
-        local EffectPairs = 0
-        for Weapon, Skins in Catalog.Skins do
-            for _, Skin in Skins do
-                EffectPairs += #PairObjects(EffectIndex, Weapon, Skin)
-            end
+        table.insert(Lines, Members and "Duel: found" or "Duel: none")
+        for Relation, Count in Counts do
+            table.insert(Lines, ("  %s: %d"):format(Relation, Count))
         end
-        table.insert(Lines, ("Effect folders %d, data tables %d"):format(EffectPairs, #DataTables))
 
-        local Weapon = Catalog.Weapons[1]
-        for _, Pair in PairTemplates(Weapon, Catalog.Skins[Weapon][1]) do
-            table.insert(Lines, ("Template %s <- %s"):format(Pair.Weapon:GetFullName(), Pair.Skin:GetFullName()))
+        return table.concat(Lines, "\n")
+    end
+
+    function CopyDebugInfo()
+        local Report = table.concat({
+            "Version " .. tostring(Env.AntiwareVersion),
+            DescribeFighters(),
+            DescribeCosmetics(),
+            DescribeNearbyParts(),
+        }, "\n\n")
+        local Saved = {}
+        if setclipboard then
+            setclipboard(Report)
+            table.insert(Saved, "clipboard")
         end
-    end
-
-    return table.concat(Lines, "\n")
-end
-
-local function DescribeFighters()
-    local Lines = {}
-    for _, Name in { RivalsAim.Fighter, RivalsAim.Spectate } do
-        local Loaded, Result = pcall(GetController, Name)
-        table.insert(Lines, ("%s: %s"):format(Name, Loaded and "found" or tostring(Result)))
-    end
-
-    local Fighters = ControllerCache[RivalsAim.Fighter]
-    local Fighter = Fighters and Fighters.LocalFighter
-    if type(Fighter) == "table" then
-        local Item = Fighter.EquippedItem
-        local Info = type(Item) == "table" and Item.Info
-        table.insert(Lines, ("LocalFighter: GetCameraData is a %s, item type %s"):format(
-            type(Fighter.GetCameraData), type(Info) == "table" and tostring(Info.Type) or "unknown"))
-    else
-        table.insert(Lines, "LocalFighter: " .. type(Fighter))
-    end
-
-    table.insert(Lines, ("Hands: %s, mesh problem: %s"):format(tostring(HandsStatusText), tostring(HandMeshProblem)))
-
-    table.insert(Lines, ("Triggerbot: %s, shoots with %s, %s"):format(
-        TriggerStatusText, ShootOrder[ShootIndex], ShootConfirmed and "damage seen" or "no damage seen yet"))
-    for Name, Object in { Fighter = Fighter, Item = type(Fighter) == "table" and Fighter.EquippedItem or nil } do
-        local Names = {}
-        for Method in CollectMethods(Object) do
-            table.insert(Names, Method)
+        if HasFileSystem then
+            writefile(Config.Folder .. "/debug_info.txt", Report)
+            table.insert(Saved, Config.Folder .. "/debug_info.txt")
         end
-        table.sort(Names)
-        table.insert(Lines, ("%s functions: %s"):format(Name, table.concat(Names, ", ", 1, math.min(#Names, 120))))
+        Library:Notify(#Saved > 0 and "Debug info saved to " .. table.concat(Saved, " and ") or "This executor cannot copy or save text", 5)
     end
-    for _, Player in Players:GetPlayers() do
-        local Other = Player ~= LocalPlayer and FindFighter(Player)
-        local Item = Other and Other.EquippedItem
-        if type(Item) == "table" then
-            table.insert(Lines, ("Enemy fighter found, held item name: %s"):format(tostring(Item.Name)))
-            break
-        end
-    end
-
-    local Members, DuelReadable = GetDuelMembers()
-    local Counts = {}
-    for _, Player in Players:GetPlayers() do
-        local Relation = Player ~= LocalPlayer and (GetRelation(Player, Members, DuelReadable) or "Not in duel")
-        if Relation then
-            Counts[Relation] = (Counts[Relation] or 0) + 1
-        end
-    end
-    table.insert(Lines, Members and "Duel: found" or "Duel: none")
-    for Relation, Count in Counts do
-        table.insert(Lines, ("  %s: %d"):format(Relation, Count))
-    end
-
-    return table.concat(Lines, "\n")
-end
-
-local function CopyDebugInfo()
-    local Report = DescribeFighters() .. "\n\n" .. DescribeCosmetics() .. "\n\n" .. DescribeNearbyParts()
-    local Saved = {}
-    if setclipboard then
-        setclipboard(Report)
-        table.insert(Saved, "clipboard")
-    end
-    if HasFileSystem then
-        writefile(Config.Folder .. "/debug_info.txt", Report)
-        table.insert(Saved, Config.Folder .. "/debug_info.txt")
-    end
-    Library:Notify(#Saved > 0 and "Debug info saved to " .. table.concat(Saved, " and ") or "This executor cannot copy or save text", 5)
 end
 
 --// Teleports \\--
-local QueueOnTeleport = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
-local TeleportQueued = false
+do
+    local QueueOnTeleport = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+    local TeleportQueued = false
 
-local TeleportConnection = LocalPlayer.OnTeleport:Connect(function()
-    if TeleportQueued or not QueueOnTeleport or not Toggles.TeleportReload.Value then
-        return
-    end
-    TeleportQueued = true
-    QueueOnTeleport(('(getgenv and getgenv() or shared).AntiwareTeleported = true; loadstring(game:HttpGet("%s"))()'):format(Config.ScriptUrl))
-end)
+    local TeleportConnection = LocalPlayer.OnTeleport:Connect(function()
+        if TeleportQueued or not QueueOnTeleport or not Toggles.TeleportReload.Value then
+            return
+        end
+        TeleportQueued = true
+        QueueOnTeleport(('(getgenv and getgenv() or shared).AntiwareTeleported = true; loadstring(game:HttpGet("%s"))()'):format(Config.ScriptUrl))
+    end)
 
-Library:OnUnload(function()
-    TeleportConnection:Disconnect()
-end)
+    Library:OnUnload(function()
+        TeleportConnection:Disconnect()
+    end)
+end
 
 --// Settings tab \\--
-local Menu = Tabs.Settings:AddLeftGroupbox("Menu")
+do
+    local Menu = Tabs.Settings:AddLeftGroupbox("Menu")
 
-Menu:AddToggle("ShowWatermark", {
-    Text = "Watermark",
-    Tooltip = "On phones it shows while the menu is closed",
-    Default = true,
-})
+    Menu:AddToggle("ShowWatermark", {
+        Text = "Watermark",
+        Tooltip = "On phones it shows while the menu is closed",
+        Default = true,
+    })
 
-Menu:AddToggle("ShowKeybinds", {
-    Text = "Keybind list",
-    Default = false,
-    Callback = function(Value)
-        Library.KeybindFrame.Visible = Value
-    end,
-})
+    Menu:AddToggle("ShowKeybinds", {
+        Text = "Keybind list",
+        Default = false,
+        Callback = function(Value)
+            Library.KeybindFrame.Visible = Value
+        end,
+    })
 
-Menu:AddToggle("ShowCustomCursor", {
-    Text = "Custom cursor",
-    Default = true,
-    Callback = function(Value)
-        Library.ShowCustomCursor = Value
-    end,
-})
+    Menu:AddToggle("ShowCustomCursor", {
+        Text = "Custom cursor",
+        Default = true,
+        Callback = function(Value)
+            Library.ShowCustomCursor = Value
+        end,
+    })
 
-Menu:AddToggle("TeleportReload", {
-    Text = "Reload after teleport",
-    Tooltip = "Starts the script again when the game moves you to another server",
-    Default = true,
-})
+    Menu:AddToggle("TeleportReload", {
+        Text = "Reload after teleport",
+        Tooltip = "Starts the script again when the game moves you to another server",
+        Default = true,
+    })
 
-Menu:AddLabel("Menu key"):AddKeyPicker("MenuKeybind", {
-    Text = "Menu key",
-    Default = Config.MenuKey,
-    NoUI = true,
-})
-Library.ToggleKeybind = Options.MenuKeybind
+    Menu:AddLabel("Menu key"):AddKeyPicker("MenuKeybind", {
+        Text = "Menu key",
+        Default = Config.MenuKey,
+        NoUI = true,
+    })
+    Library.ToggleKeybind = Options.MenuKeybind
 
-Menu:AddButton({
-    Text = "Copy debug info",
-    Tooltip = "Use it in first person with a weapon out",
-    Func = CopyDebugInfo,
-})
+    Menu:AddButton({
+        Text = "Copy debug info",
+        Tooltip = "Use it in first person with a weapon out",
+        Func = CopyDebugInfo,
+    })
 
-Menu:AddButton({
-    Text = "Unload",
-    DoubleClick = true,
-    Func = function()
-        Library:Unload()
-    end,
-})
+    Menu:AddButton({
+        Text = "Unload",
+        DoubleClick = true,
+        Func = function()
+            Library:Unload()
+        end,
+    })
+end
 
 --// Watermark \\--
-local function GetPing()
-    return math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
-end
-
-local FrameCount = 0
-local LastUpdate = os.clock()
-
-local function UpdateWatermarkText()
-    FrameCount += 1
-
-    local Elapsed = os.clock() - LastUpdate
-    if Elapsed < 1 then
-        return
+do
+    local function GetPing()
+        return math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
     end
 
-    local Text = ("%s | %d fps"):format(Config.Title, math.round(FrameCount / Elapsed))
-    local HasPing, Ping = pcall(GetPing)
-    if HasPing then
-        Text ..= (" | %d ms"):format(Ping)
+    local FrameCount = 0
+    local LastUpdate = os.clock()
+
+    local function UpdateWatermarkText()
+        FrameCount += 1
+
+        local Elapsed = os.clock() - LastUpdate
+        if Elapsed < 1 then
+            return
+        end
+
+        local Text = ("%s | %d fps"):format(Config.Title, math.round(FrameCount / Elapsed))
+        local HasPing, Ping = pcall(GetPing)
+        if HasPing then
+            Text ..= (" | %d ms"):format(Ping)
+        end
+
+        Library:SetWatermark(Text)
+        FrameCount = 0
+        LastUpdate = os.clock()
     end
 
-    Library:SetWatermark(Text)
-    FrameCount = 0
-    LastUpdate = os.clock()
+    -- SetWatermark always shows the watermark, so the real visibility is set after it.
+    -- On phones the menu fills the screen height and the watermark would cover its title.
+    local WatermarkConnection = RunService.RenderStepped:Connect(function()
+        UpdateWatermarkText()
+        Library:SetWatermarkVisibility(Toggles.ShowWatermark.Value and not (Library.IsMobile and Library.Toggled))
+    end)
+
+    Library:SetWatermark(Config.Title)
+
+    Library:OnUnload(function()
+        WatermarkConnection:Disconnect()
+    end)
 end
-
--- SetWatermark always shows the watermark, so the real visibility is set after it.
--- On phones the menu fills the screen height and the watermark would cover its title.
-local WatermarkConnection = RunService.RenderStepped:Connect(function()
-    UpdateWatermarkText()
-    Library:SetWatermarkVisibility(Toggles.ShowWatermark.Value and not (Library.IsMobile and Library.Toggled))
-end)
-
-Library:SetWatermark(Config.Title)
-
-Library:OnUnload(function()
-    WatermarkConnection:Disconnect()
-end)
 
 --// Themes and configs \\--
-if HasFileSystem then
-    local ThemeManager = Import("addons/ThemeManager.lua")
-    local SaveManager = Import("addons/SaveManager.lua")
+do
+    if HasFileSystem then
+        local ThemeManager = Import("addons/ThemeManager.lua")
+        local SaveManager = Import("addons/SaveManager.lua")
 
-    ThemeManager:SetLibrary(Library)
-    SaveManager:SetLibrary(Library)
+        ThemeManager:SetLibrary(Library)
+        SaveManager:SetLibrary(Library)
 
-    SaveManager:IgnoreThemeSettings()
-    SaveManager:SetIgnoreIndexes({ "MenuKeybind" })
+        SaveManager:IgnoreThemeSettings()
+        SaveManager:SetIgnoreIndexes({ "MenuKeybind" })
 
-    ThemeManager:SetFolder(Config.Folder)
-    SaveManager:SetFolder(Config.Folder .. "/" .. tostring(game.PlaceId))
+        ThemeManager:SetFolder(Config.Folder)
+        SaveManager:SetFolder(Config.Folder .. "/" .. tostring(game.PlaceId))
 
-    SaveManager:BuildConfigSection(Tabs.Settings)
-    ThemeManager:ApplyToTab(Tabs.Settings)
-    SaveManager:LoadAutoloadConfig()
-else
-    Library:Notify("Themes and configs are off: this executor has no file functions", 6)
+        SaveManager:BuildConfigSection(Tabs.Settings)
+        ThemeManager:ApplyToTab(Tabs.Settings)
+        SaveManager:LoadAutoloadConfig()
+    else
+        Library:Notify("Themes and configs are off: this executor has no file functions", 6)
+    end
 end
 
 --// Mobile layout \\--
-local function KeepOnScreen(Frame)
-    local Screen = Library.ScreenGui.AbsoluteSize
-    local X = math.clamp(Frame.Position.X.Offset, 0, math.max(Screen.X - Frame.Size.X.Offset - 4, 0))
-    local Y = math.clamp(Frame.Position.Y.Offset, 0, math.max(Screen.Y - Frame.Size.Y.Offset - 4, 0))
-    local Position = UDim2.fromOffset(X, Y)
-    if Frame.Position ~= Position then
-        Frame.Position = Position
+do
+    local function KeepOnScreen(Frame)
+        local Screen = Library.ScreenGui.AbsoluteSize
+        local X = math.clamp(Frame.Position.X.Offset, 0, math.max(Screen.X - Frame.Size.X.Offset - 4, 0))
+        local Y = math.clamp(Frame.Position.Y.Offset, 0, math.max(Screen.Y - Frame.Size.Y.Offset - 4, 0))
+        local Position = UDim2.fromOffset(X, Y)
+        if Frame.Position ~= Position then
+            Frame.Position = Position
+        end
     end
-end
 
-if Library.IsMobile then
-    for _, Frame in Library.ScreenGui:GetChildren() do
-        if Frame.Name == "Color" then
-            Frame:GetPropertyChangedSignal("Position"):Connect(function()
+    if Library.IsMobile then
+        for _, Frame in Library.ScreenGui:GetChildren() do
+            if Frame.Name == "Color" then
+                Frame:GetPropertyChangedSignal("Position"):Connect(function()
+                    KeepOnScreen(Frame)
+                end)
                 KeepOnScreen(Frame)
-            end)
-            KeepOnScreen(Frame)
+            end
+        end
+
+        -- Linoria places "Lock UI" by screen height, which puts it on top of "Toggle UI" on phones.
+        for _, Button in Library.ScreenGui:GetDescendants() do
+            if Button:IsA("TextButton") and Button.Text == "Lock UI" then
+                local Outer = Button.Parent.Parent.Parent
+                Outer.Position = UDim2.new(0.008, 0, 0.018, 36)
+            end
         end
     end
 
-    -- Linoria places "Lock UI" by screen height, which puts it on top of "Toggle UI" on phones.
-    for _, Button in Library.ScreenGui:GetDescendants() do
-        if Button:IsA("TextButton") and Button.Text == "Lock UI" then
-            local Outer = Button.Parent.Parent.Parent
-            Outer.Position = UDim2.new(0.008, 0, 0.018, 36)
-        end
+    local OpenHint = Library.IsMobile and "tap Toggle UI to open or close" or ("menu key: " .. Options.MenuKeybind.Value)
+    Library:Notify(("%s loaded, %s"):format(Config.Title, OpenHint), 5)
+    if Env.AntiwareVersion then
+        Library:Notify("Version " .. Env.AntiwareVersion, 5)
     end
-end
 
-local OpenHint = Library.IsMobile and "tap Toggle UI to open or close" or ("menu key: " .. Options.MenuKeybind.Value)
-Library:Notify(("%s loaded, %s"):format(Config.Title, OpenHint), 5)
-
-if SkinsWereEnabled then
-    Toggles.SkinsEnabled:SetValue(true)
+    if SkinsWereEnabled then
+        Toggles.SkinsEnabled:SetValue(true)
+    end
 end
