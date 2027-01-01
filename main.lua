@@ -38,6 +38,18 @@ local SkinSearch = {
     MaxDepth = 3,
     Retries = 15,
     RetryDelay = 2,
+    -- Libraries that may hold per-skin data such as sound ids. Missing ones are skipped.
+    DataModules = { "ItemLibrary" },
+    EffectClasses = { "Sound", "ParticleEmitter", "Beam", "Trail", "Animation" },
+}
+
+-- Recalled from memory and NOT confirmed on any RIVALS build. Every step is checked while the game runs, and
+-- if one does not fit, this part changes nothing and the model swap keeps working.
+local RivalsItem = {
+    Module = "ClientItem",
+    CreateView = "_CreateViewModel",
+    EnumModule = "ReplicatedClass",
+    Keys = { Data = "Data", Skin = "Skin", Name = "Name" },
 }
 
 -- Names and packet layout come from the RIVALS script the user supplied (void_deobf.lua), not from a build
@@ -167,7 +179,14 @@ local function AddAimOptions(Box, Prefix)
     CircleOptions:AddLabel("Fill color"):AddColorPicker(Prefix .. "FillColor", {
         Title = "Fill color",
         Default = Color3.new(1, 1, 1),
-        Transparency = 0.8,
+    })
+    CircleOptions:AddSlider(Prefix .. "FillTransparency", {
+        Text = "Fill transparency",
+        Default = 80,
+        Min = 0,
+        Max = 100,
+        Rounding = 0,
+        Suffix = "%",
     })
     CircleOptions:SetupDependencies({ { Toggles[Prefix .. "ShowFov"], true } })
 end
@@ -190,14 +209,14 @@ AimbotBox:AddToggle("AimbotEnabled", {
 })
 local AimbotOptions = AimbotBox:AddDependencyBox()
 AddAimOptions(AimbotOptions, "Aimbot")
-AimbotOptions:AddSlider("AimbotSmoothing", {
+AimbotOptions:AddSlider("AimbotSmoothness", {
     Text = "Smoothing",
-    Tooltip = "0 snaps to the enemy instantly",
-    Default = 80,
+    Tooltip = "0% snaps to the enemy instantly, 100% is the slowest",
+    Default = 20,
     Min = 0,
-    Max = 500,
+    Max = 100,
     Rounding = 0,
-    Suffix = " ms",
+    Suffix = "%",
 })
 AimbotOptions:SetupDependencies({ { Toggles.AimbotEnabled, true } })
 
@@ -481,11 +500,14 @@ Toggles.SilentEnabled:OnChanged(function()
 end)
 
 --// Aimbot \\--
-local function SmoothingAlpha(DeltaTime, Milliseconds)
-    if Milliseconds <= 0 then
+-- At 100% the camera covers about two thirds of the way to the enemy in this many seconds.
+local SlowestSmoothing = 0.5
+
+local function SmoothingAlpha(DeltaTime, Percent)
+    if Percent <= 0 then
         return 1
     end
-    return 1 - math.exp(-DeltaTime / (Milliseconds / 1000))
+    return 1 - math.exp(-DeltaTime / (SlowestSmoothing * Percent / 100))
 end
 
 local function UpdateAimbot(Camera, DeltaTime)
@@ -496,7 +518,7 @@ local function UpdateAimbot(Camera, DeltaTime)
     local Head = FindTarget("Aimbot", { Camera.CFrame.Position })
     if Head then
         local Goal = CFrame.lookAt(Camera.CFrame.Position, Head.Position)
-        Camera.CFrame = Camera.CFrame:Lerp(Goal, SmoothingAlpha(DeltaTime, Options.AimbotSmoothing.Value))
+        Camera.CFrame = Camera.CFrame:Lerp(Goal, SmoothingAlpha(DeltaTime, Options.AimbotSmoothness.Value))
     end
 end
 
@@ -535,10 +557,10 @@ local function UpdateCircles()
         Circle.Frame.Visible = Toggles[Prefix .. "Enabled"].Value and Toggles[Prefix .. "ShowFov"].Value
         if Circle.Frame.Visible then
             local Diameter = Options[Prefix .. "Radius"].Value * 2
-            local Fill = Options[Prefix .. "FillColor"]
             Circle.Frame.Size = UDim2.fromOffset(Diameter, Diameter)
-            Circle.Frame.BackgroundColor3 = Fill.Value
-            Circle.Frame.BackgroundTransparency = Toggles[Prefix .. "FillFov"].Value and Fill.Transparency or 1
+            Circle.Frame.BackgroundColor3 = Options[Prefix .. "FillColor"].Value
+            Circle.Frame.BackgroundTransparency = Toggles[Prefix .. "FillFov"].Value
+                and Options[Prefix .. "FillTransparency"].Value / 100 or 1
             Circle.Outline.Color = Options[Prefix .. "FovColor"].Value
         end
     end
@@ -591,6 +613,14 @@ GunOptions:AddDropdown("GunMaterial", {
 GunOptions:AddLabel("Color"):AddColorPicker("GunColor", {
     Title = "Gun color",
     Default = Color3.fromRGB(170, 0, 255),
+})
+GunOptions:AddSlider("GunTransparency", {
+    Text = "Transparency",
+    Default = 0,
+    Min = 0,
+    Max = 100,
+    Rounding = 0,
+    Suffix = "%",
 })
 GunOptions:SetupDependencies({ { Toggles.GunStyleEnabled, true } })
 
@@ -1145,7 +1175,7 @@ end
 
 -- Textures cover the material and the color, so they are taken off and kept for later.
 local function SaveLook(Part)
-    local Saved = { Properties = { [Part] = { "Material", "MaterialVariant", "Color" } }, Removed = {} }
+    local Saved = { Properties = { [Part] = { "Material", "MaterialVariant", "Color", "LocalTransparencyModifier" } }, Removed = {} }
     if Part:IsA("MeshPart") then
         table.insert(Saved.Properties[Part], "TextureID")
     elseif Part:IsA("PartOperation") then
@@ -1171,7 +1201,7 @@ local function SaveLook(Part)
     return Saved
 end
 
-local function StyleGunPart(Part, Material, Color)
+local function StyleGunPart(Part, Material, Color, Transparency)
     local Saved = StyledParts[Part] or SaveLook(Part)
     for _, Child in Saved.Removed do
         Child.Parent = nil
@@ -1180,6 +1210,8 @@ local function StyleGunPart(Part, Material, Color)
     Part.Material = Material
     Part.MaterialVariant = ""
     Part.Color = Color
+    -- Added on top of the part's own transparency, so scoping and hidden parts keep working.
+    Part.LocalTransparencyModifier = Transparency
     if Part:IsA("MeshPart") then
         Part.TextureID = ""
     elseif Part:IsA("PartOperation") then
@@ -1220,7 +1252,7 @@ local function UpdateGunLook()
         end
     end
     for Part in Parts do
-        StyleGunPart(Part, Enum.Material[Options.GunMaterial.Value], Options.GunColor.Value)
+        StyleGunPart(Part, Enum.Material[Options.GunMaterial.Value], Options.GunColor.Value, Options.GunTransparency.Value / 100)
     end
 end
 
@@ -1244,11 +1276,14 @@ local function RefreshGunLook()
 end
 Options.GunMaterial:OnChanged(RefreshGunLook)
 Options.GunColor:OnChanged(RefreshGunLook)
+Options.GunTransparency:OnChanged(RefreshGunLook)
 
 Library:OnUnload(StopGunLook)
 
 --// Skin catalog \\--
 local ModelIndex
+local EffectIndex
+local DataTables = {}
 local Catalog
 local CatalogInfo = {}
 local SelectedSkins = {}
@@ -1259,13 +1294,31 @@ local function GetAssetRoots()
     return { LocalPlayer:WaitForChild("PlayerScripts"), ReplicatedStorage }
 end
 
-local function BuildModelIndex()
-    ModelIndex = {}
+local function HasEffects(Object)
+    for _, ClassName in SkinSearch.EffectClasses do
+        if Object:FindFirstChildWhichIsA(ClassName, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function BuildAssetIndex()
+    ModelIndex, EffectIndex = {}, {}
+
+    local function Add(Index, Object)
+        Index[Object.Name] = Index[Object.Name] or {}
+        table.insert(Index[Object.Name], Object)
+    end
+
     for _, Root in GetAssetRoots() do
         for _, Object in Root:GetDescendants() do
-            if (Object:IsA("Model") or Object:IsA("Folder")) and Object:FindFirstChildWhichIsA("BasePart", true) then
-                ModelIndex[Object.Name] = ModelIndex[Object.Name] or {}
-                table.insert(ModelIndex[Object.Name], Object)
+            if Object:IsA("Model") or Object:IsA("Folder") then
+                if Object:FindFirstChildWhichIsA("BasePart", true) then
+                    Add(ModelIndex, Object)
+                elseif HasEffects(Object) then
+                    Add(EffectIndex, Object)
+                end
             end
         end
     end
@@ -1376,27 +1429,68 @@ end
 
 -- A weapon can have several models, for example first and third person. Each one is only paired with a
 -- skin model that is closest to it in the tree, and only if that skin model agrees.
-local function PairTemplates(Weapon, Skin)
+local function PairObjects(Index, Weapon, Skin)
     local Pairs = {}
-    for _, WeaponTemplate in ModelIndex[Weapon] or {} do
-        local SkinTemplate = FindClosest(WeaponTemplate, ModelIndex[Skin] or {})
-        if SkinTemplate and FindClosest(SkinTemplate, ModelIndex[Weapon]) == WeaponTemplate then
-            table.insert(Pairs, { Weapon = WeaponTemplate, Skin = SkinTemplate })
+    for _, WeaponObject in Index[Weapon] or {} do
+        local SkinObject = FindClosest(WeaponObject, Index[Skin] or {})
+        if SkinObject and FindClosest(SkinObject, Index[Weapon]) == WeaponObject then
+            table.insert(Pairs, { Weapon = WeaponObject, Skin = SkinObject })
         end
     end
     return Pairs
 end
 
-local function BuildCatalog()
-    local Module
-    for _, Root in GetAssetRoots() do
-        Module = Module or Root:FindFirstChild(SkinSearch.Module, true)
+local function PairTemplates(Weapon, Skin)
+    return PairObjects(ModelIndex, Weapon, Skin)
+end
+
+-- A table that has an entry for a weapon and for one of its skins describes how things look or sound, because
+-- the weapon's real stats exist only once. The list of cosmetics itself is left alone.
+local function FindDataTables(Root, Found)
+    local Visited = { [Found.Entries] = true }
+
+    local function Visit(Table, Depth)
+        if Visited[Table] then
+            return
+        end
+        Visited[Table] = true
+
+        for Skin, Entry in Found.Entries do
+            local Weapon = type(Entry) == "table" and Entry[Found.WeaponField]
+            if Weapon and Weapon ~= Skin and type(rawget(Table, Skin)) == "table" and type(rawget(Table, Weapon)) == "table" then
+                table.insert(DataTables, Table)
+                break
+            end
+        end
+        if Depth < SkinSearch.MaxDepth then
+            for _, Value in Table do
+                if type(Value) == "table" then
+                    Visit(Value, Depth + 1)
+                end
+            end
+        end
     end
+
+    Visit(Root, 1)
+end
+
+local function FindModule(Name)
+    for _, Root in GetAssetRoots() do
+        local Module = Root:FindFirstChild(Name, true)
+        if Module and Module:IsA("ModuleScript") then
+            return Module
+        end
+    end
+    return nil
+end
+
+local function BuildCatalog()
+    local Module = FindModule(SkinSearch.Module)
     if not Module then
         error(SkinSearch.Module .. " was not found. Is this RIVALS?", 0)
     end
 
-    BuildModelIndex()
+    BuildAssetIndex()
     local Cosmetics = RequireGameModule(Module)
     CatalogInfo = { Module = Module, Cosmetics = Cosmetics }
 
@@ -1405,6 +1499,16 @@ local function BuildCatalog()
         error("the cosmetics list has an unknown layout", 0)
     end
     CatalogInfo.Found = Found
+
+    DataTables = {}
+    FindDataTables(Cosmetics, Found)
+    for _, Name in SkinSearch.DataModules do
+        local DataModule = FindModule(Name)
+        local Loaded, Data = pcall(RequireGameModule, DataModule)
+        if DataModule and Loaded and type(Data) == "table" then
+            FindDataTables(Data, Found)
+        end
+    end
 
     local ByWeapon, Weapons = {}, {}
     local Missing = 0
@@ -1479,17 +1583,183 @@ local function ReplaceTemplate(Template, SkinTemplate)
     Copy:Destroy()
 end
 
-local function ApplySelectedSkin(Weapon)
-    for _, Template in ModelIndex[Weapon] or {} do
-        RestoreTemplate(Template)
+local ReplacedData = {}
+
+local function SetTableEntry(Table, Key, Value)
+    local Frozen = table.isfrozen(Table)
+    if Frozen then
+        if not setreadonly then
+            return false
+        end
+        setreadonly(Table, false)
     end
+    rawset(Table, Key, Value)
+    if Frozen then
+        setreadonly(Table, true)
+    end
+    return true
+end
+
+local function RestoreData(Weapon)
+    for Table, Original in ReplacedData[Weapon] or {} do
+        SetTableEntry(Table, Weapon, Original)
+    end
+    ReplacedData[Weapon] = nil
+end
+
+local function ReplaceData(Weapon, Skin)
+    local Replaced = {}
+    for _, Table in DataTables do
+        local Original, Data = rawget(Table, Weapon), rawget(Table, Skin)
+        if type(Original) == "table" and type(Data) == "table" and SetTableEntry(Table, Weapon, Data) then
+            Replaced[Table] = Original
+        end
+    end
+    ReplacedData[Weapon] = Replaced
+end
+
+local function ApplySelectedSkin(Weapon)
+    for _, Index in { ModelIndex, EffectIndex } do
+        for _, Object in Index[Weapon] or {} do
+            RestoreTemplate(Object)
+        end
+    end
+    RestoreData(Weapon)
 
     local Skin = SelectedSkins[Weapon]
     if Skin and Toggles.SkinsEnabled.Value then
-        for _, Pair in PairTemplates(Weapon, Skin) do
-            ReplaceTemplate(Pair.Weapon, Pair.Skin)
+        for _, Index in { ModelIndex, EffectIndex } do
+            for _, Pair in PairObjects(Index, Weapon, Skin) do
+                ReplaceTemplate(Pair.Weapon, Pair.Skin)
+            end
+        end
+        ReplaceData(Weapon, Skin)
+    end
+end
+
+--// Skin sounds and effects \\--
+-- The game builds a weapon from the skin written in its data. Writing the chosen skin there makes the game
+-- load that skin's own sounds, effects and animations, exactly as if it were equipped.
+local ItemHook = { Status = "not started", Calls = 0, Changed = 0 }
+
+local function IsLocalItem(Item)
+    local Fighters = ControllerCache[RivalsAim.Fighter]
+    local LocalFighter = Fighters and Fighters.LocalFighter
+
+    for _, Value in Item do
+        if type(Value) == "table" and (Value == LocalFighter or rawget(Value, "Player") == LocalPlayer
+            or rawget(Value, "IsLocalPlayer") == true) then
+            return true
         end
     end
+    return rawget(Item, "Player") == LocalPlayer
+end
+
+local function DescribeLayout(Table)
+    local Lines = {}
+    for Key, Value in Table do
+        table.insert(Lines, ("    %s = %s"):format(tostring(Key), type(Value) == "table" and "table" or tostring(Value)))
+        if type(Value) == "table" then
+            for InnerKey, InnerValue in Value do
+                table.insert(Lines, ("      %s = %s"):format(tostring(InnerKey), tostring(InnerValue)))
+            end
+        end
+    end
+    return table.concat(Lines, "\n", 1, math.min(#Lines, 60))
+end
+
+local function WriteSkin(Item, View)
+    ItemHook.Calls += 1
+    if type(Item) ~= "table" or type(View) ~= "table" then
+        error("the weapon data has an unknown layout", 0)
+    elseif not IsLocalItem(Item) then
+        return
+    end
+
+    ItemHook.Layout = ItemHook.Layout or DescribeLayout(View)
+    local Data = View[ItemHook.Keys.Data]
+    local Current = type(Data) == "table" and Data[ItemHook.Keys.Name]
+    if type(Current) ~= "string" then
+        error("the weapon data has an unknown layout", 0)
+    end
+
+    local Found = CatalogInfo.Found
+    local CurrentEntry = Found.Entries[Current]
+    local Weapon = Catalog.Skins[Current] and Current or (type(CurrentEntry) == "table" and CurrentEntry[Found.WeaponField])
+    local Skin = Weapon and SelectedSkins[Weapon]
+    if not Skin or not Found.Entries[Skin] then
+        return
+    end
+
+    local Cosmetic = table.clone(Found.Entries[Skin])
+    Cosmetic.Name = Skin
+    Cosmetic.Seed = Cosmetic.Seed or 1
+    Data[ItemHook.Keys.Name] = Skin
+    Data[ItemHook.Keys.Skin] = Cosmetic
+    ItemHook.Changed += 1
+end
+
+local function InstallItemHook()
+    local Module, EnumModule = FindModule(RivalsItem.Module), FindModule(RivalsItem.EnumModule)
+    if not Module or not EnumModule then
+        error((Module and RivalsItem.EnumModule or RivalsItem.Module) .. " was not found", 0)
+    end
+
+    local Class, Enums = RequireGameModule(Module), RequireGameModule(EnumModule)
+    local Original = type(Class) == "table" and rawget(Class, RivalsItem.CreateView)
+    if type(Original) ~= "function" or type(Enums) ~= "table" or type(Enums.ToEnum) ~= "function" then
+        error(RivalsItem.Module .. " has an unknown layout", 0)
+    end
+
+    local Keys = {}
+    for Key, Name in RivalsItem.Keys do
+        Keys[Key] = Enums:ToEnum(Name)
+        if Keys[Key] == nil then
+            error(RivalsItem.EnumModule .. " has an unknown layout", 0)
+        end
+    end
+    pcall(GetController, RivalsAim.Fighter)
+
+    local function Wrapper(Item, View, ...)
+        if Toggles.SkinsEnabled.Value and not Library.Unloaded then
+            local Written, Problem = pcall(WriteSkin, Item, View)
+            if not Written then
+                ItemHook.Status = tostring(Problem)
+            end
+        end
+        return Original(Item, View, ...)
+    end
+
+    if not SetTableEntry(Class, RivalsItem.CreateView, Wrapper) then
+        error(RivalsItem.Module .. " cannot be changed by this executor", 0)
+    end
+    ItemHook.Class, ItemHook.Original, ItemHook.Wrapper, ItemHook.Keys = Class, Original, Wrapper, Keys
+    ItemHook.Status = "ready"
+end
+
+local function StartItemHook()
+    if not ItemHook.Class then
+        local Installed, Problem = pcall(InstallItemHook)
+        if not Installed then
+            ItemHook.Status = tostring(Problem)
+        end
+    end
+end
+
+local function StopItemHook()
+    if ItemHook.Class and rawget(ItemHook.Class, RivalsItem.CreateView) == ItemHook.Wrapper then
+        SetTableEntry(ItemHook.Class, RivalsItem.CreateView, ItemHook.Original)
+    end
+    ItemHook.Class, ItemHook.Status = nil, "not started"
+end
+
+local function DescribeSkinCoverage(Weapon, Skin)
+    if ItemHook.Status == "ready" then
+        return "model, sounds and effects"
+    elseif #PairObjects(EffectIndex, Weapon, Skin) > 0 or next(ReplacedData[Weapon] or {}) then
+        return "model and some effects"
+    end
+    return "model only"
 end
 
 local function SaveSkins()
@@ -1544,6 +1814,7 @@ local function ApplyAllSkins()
         return
     end
 
+    StartItemHook()
     for Weapon, Skin in SelectedSkins do
         if Catalog.Skins[Weapon] and table.find(Catalog.Skins[Weapon], Skin) then
             ApplySelectedSkin(Weapon)
@@ -1552,8 +1823,12 @@ local function ApplyAllSkins()
 end
 
 local function RestoreAllSkins()
+    StopItemHook()
     for Template in ReplacedTemplates do
         RestoreTemplate(Template)
+    end
+    for Weapon in ReplacedData do
+        RestoreData(Weapon)
     end
 end
 
@@ -1776,10 +2051,12 @@ end
 
 local function ConfirmSkin()
     SelectedSkins[Panel.Weapon] = Panel.Skin ~= DefaultSkin and Panel.Skin or nil
+    StartItemHook()
     ApplySelectedSkin(Panel.Weapon)
     SaveSkins()
     RefreshPanel()
-    Panel.Status.Text = ("%s set. Shows when the game loads the weapon again"):format(Panel.Skin)
+    Panel.Status.Text = Panel.Skin == DefaultSkin and "Normal look set. Respawn to see it"
+        or ("Set: %s. Respawn to see it"):format(DescribeSkinCoverage(Panel.Weapon, Panel.Skin))
 end
 
 local function ClosePanel()
@@ -1962,7 +2239,17 @@ local function DescribeCosmetics()
             end
         end
     end
+    table.insert(Lines, ("Skin sounds and effects: %s, weapons seen %d, changed %d"):format(ItemHook.Status, ItemHook.Calls, ItemHook.Changed))
+    table.insert(Lines, ItemHook.Layout)
     if Catalog then
+        local EffectPairs = 0
+        for Weapon, Skins in Catalog.Skins do
+            for _, Skin in Skins do
+                EffectPairs += #PairObjects(EffectIndex, Weapon, Skin)
+            end
+        end
+        table.insert(Lines, ("Effect folders %d, data tables %d"):format(EffectPairs, #DataTables))
+
         local Weapon = Catalog.Weapons[1]
         for _, Pair in PairTemplates(Weapon, Catalog.Skins[Weapon][1]) do
             table.insert(Lines, ("Template %s <- %s"):format(Pair.Weapon:GetFullName(), Pair.Skin:GetFullName()))
