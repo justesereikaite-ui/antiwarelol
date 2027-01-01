@@ -59,6 +59,7 @@ local RivalsAim = {
     Fighter = "FighterController",
     Spectate = "SpectateController",
     Head = "HitboxHead",
+    VisibleHead = "Head",
     GunType = "Gun",
     ViewModels = "ViewModels",
     -- GetCameraData returns a table with one-byte string keys.
@@ -236,8 +237,8 @@ do
     AddAimOptions(AimbotOptions, "Aimbot")
     AimbotOptions:AddSlider("AimbotSmoothness", {
         Text = "Smoothing",
-        Tooltip = "0% snaps to the enemy instantly, 100% is the slowest",
-        Default = 20,
+            Tooltip = "100% locks on the head and you cannot look away, lower is softer",
+        Default = 50,
         Min = 0,
         Max = 100,
         Rounding = 0,
@@ -401,8 +402,9 @@ do
     end
 
     -- The closest head to the crosshair inside the FOV circle that can be seen from every given origin. The second
-    -- value is the player it belongs to, or the reason why there is no target.
-    function FindTarget(Prefix, Origins)
+    -- value is the player it belongs to, or the reason why there is no target. A locked player is kept as long as
+    -- they are alive and visible, even outside the FOV circle.
+    function FindTarget(Prefix, Origins, HeadName, LockedPlayer)
         local Camera = workspace.CurrentCamera
         if not GetLivingCharacter(LocalPlayer) then
             return nil, "Waiting for your character"
@@ -421,7 +423,8 @@ do
             end
 
             local Character = GetLivingCharacter(Player)
-            local Head = Character and (Character:FindFirstChild(RivalsAim.Head) or Character:FindFirstChild("Head"))
+            local Head = Character and (Character:FindFirstChild(HeadName)
+                or Character:FindFirstChild(RivalsAim.Head) or Character:FindFirstChild(RivalsAim.VisibleHead))
             if not Head then
                 continue
             end
@@ -429,7 +432,9 @@ do
             FoundEnemy = true
             local Point = Camera:WorldToViewportPoint(Head.Position)
             local Distance = (Vector2.new(Point.X, Point.Y) - Center).Magnitude
-            if Point.Z <= 0 or not (Distance <= BestDistance) then
+            if Player == LockedPlayer then
+                Distance = -1
+            elseif Point.Z <= 0 or not (Distance <= BestDistance) then
                 continue
             end
 
@@ -493,7 +498,7 @@ do
         local Keys = RivalsAim.Packet
         local CameraOrigin = ReadPackedPosition(Data[Keys.Camera])
         local MuzzleOrigin = ReadPackedPosition(Data[Keys.Muzzle])
-        local Head = FindTarget("Silent", { CameraOrigin, MuzzleOrigin })
+        local Head = FindTarget("Silent", { CameraOrigin, MuzzleOrigin }, RivalsAim.Head)
         if not Head then
             return Data
         end
@@ -588,14 +593,15 @@ end
 --// Aimbot \\--
 local UpdateAimbot, KeepAim, ReleaseAim, DescribeAimbot
 do
-    -- At 100% the camera covers about two thirds of the way to the enemy in this many seconds.
-    local SlowestSmoothing = 0.5
+    -- The pull at 0%: the camera covers about two thirds of the way to the head in this many seconds.
+    local SoftestPull = 0.2
+    local FullLock = 100
 
-    local function SmoothingAlpha(DeltaTime, Percent)
-        if Percent <= 0 then
+    local function PullAlpha(DeltaTime, Percent)
+        if Percent >= FullLock then
             return 1
         end
-        return 1 - math.exp(-DeltaTime / (SlowestSmoothing * Percent / 100))
+        return 1 - math.exp(-DeltaTime / (SoftestPull * (1 - Percent / FullLock) ^ 2))
     end
 
     -- Games often keep their own camera angles and write them over ours every frame. So the aim has its own
@@ -606,8 +612,9 @@ do
     local AimStatusText = "Ready"
     local GameKeepsOwnAngles
     local SameAngle = 0.001
+    local SamePosition = 0.001
     local MaxPitch = math.rad(89)
-    local MaxRewrites = 4
+    local MaxRewrites = 8
 
     local function SetAimStatus(Text)
         if AimStatusText ~= Text then
@@ -654,15 +661,27 @@ do
         if KeptOurs then
             FromYaw, FromPitch = Aim.Yaw, Aim.Pitch
         end
-        Aim.Yaw += WrapAngle(Yaw - FromYaw)
-        Aim.Pitch = math.clamp(Aim.Pitch + Pitch - FromPitch, -MaxPitch, MaxPitch)
+        if not Aim.IsLocked then
+            Aim.Yaw += WrapAngle(Yaw - FromYaw)
+            Aim.Pitch = math.clamp(Aim.Pitch + Pitch - FromPitch, -MaxPitch, MaxPitch)
+        end
         Aim.GameYaw, Aim.GamePitch = Yaw, Pitch
+    end
+
+    -- The head is seen from a slightly different side each time the camera moves. The aim turns along with it,
+    -- so it does not trail behind while the player is running.
+    local function FollowHead(Camera)
+        local Yaw, Pitch = GetAngles(Aim.Head.Position - Camera.CFrame.Position)
+        Aim.Yaw += WrapAngle(Yaw - (Aim.HeadYaw or Yaw))
+        Aim.Pitch = math.clamp(Aim.Pitch + Pitch - (Aim.HeadPitch or Pitch), -MaxPitch, MaxPitch)
+        Aim.HeadYaw, Aim.HeadPitch = Yaw, Pitch
     end
 
     local function WriteCamera(Camera)
         local Position = Camera.CFrame.Position
         local Look = Vector3.new(
             -math.sin(Aim.Yaw) * math.cos(Aim.Pitch), math.sin(Aim.Pitch), -math.cos(Aim.Yaw) * math.cos(Aim.Pitch))
+        Aim.Position = Position
         Aim.Writing = true
         Camera.CFrame = CFrame.lookAt(Position, Position + Look)
         Aim.Writing = false
@@ -674,9 +693,11 @@ do
         end
 
         local Yaw, Pitch = GetAngles(AimCamera.CFrame.LookVector)
-        if GetGap(Yaw, Pitch, Aim.Yaw, Aim.Pitch) > SameAngle then
+        local HasMoved = (AimCamera.CFrame.Position - Aim.Position).Magnitude > SamePosition
+        if HasMoved or GetGap(Yaw, Pitch, Aim.Yaw, Aim.Pitch) > SameAngle then
             Aim.Rewrites += 1
             ReadGameCamera(AimCamera)
+            FollowHead(AimCamera)
             WriteCamera(AimCamera)
         end
     end
@@ -694,7 +715,9 @@ do
             return
         end
 
-        local Head, Result = FindTarget("Aimbot", { Camera.CFrame.Position })
+        local Percent = Options.AimbotSmoothness.Value
+        local IsLocked = Percent >= FullLock
+        local Head, Result = FindTarget("Aimbot", { Camera.CFrame.Position }, RivalsAim.VisibleHead, IsLocked and Aim and Aim.Player)
         if not Head then
             ReleaseAim()
             SetAimStatus(Result)
@@ -710,12 +733,17 @@ do
             AimConnection = Camera:GetPropertyChangedSignal("CFrame"):Connect(KeepAim)
         end
 
+        if Aim.Player ~= Result then
+            Aim.Player, Aim.HeadYaw, Aim.HeadPitch = Result, nil, nil
+        end
+        Aim.Head, Aim.IsLocked = Head, IsLocked
+
         ReadGameCamera(Camera)
         Aim.Rewrites = 0
-        local GoalYaw, GoalPitch = GetAngles(Head.Position - Camera.CFrame.Position)
-        local Alpha = SmoothingAlpha(DeltaTime, Options.AimbotSmoothness.Value)
-        Aim.Yaw += WrapAngle(GoalYaw - Aim.Yaw) * Alpha
-        Aim.Pitch += (GoalPitch - Aim.Pitch) * Alpha
+        FollowHead(Camera)
+        local Alpha = PullAlpha(DeltaTime, Percent)
+        Aim.Yaw += WrapAngle(Aim.HeadYaw - Aim.Yaw) * Alpha
+        Aim.Pitch += (Aim.HeadPitch - Aim.Pitch) * Alpha
         WriteCamera(Camera)
     end
 
