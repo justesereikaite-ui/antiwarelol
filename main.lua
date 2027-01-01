@@ -74,6 +74,9 @@ local TriggerSearch = {
     Range = 5000,
     HoldTime = 0.05,
     PauseTime = 0.05,
+    -- A way of shooting that does no damage for this long on target is swapped for the next one.
+    TryTime = 1.5,
+    DamageDelay = 1,
     MaxSkippedParts = 6,
 }
 
@@ -234,13 +237,11 @@ AimbotOptions:SetupDependencies({ { Toggles.AimbotEnabled, true } })
 local TriggerBox = Tabs.Main:AddLeftGroupbox("Triggerbot")
 TriggerBox:AddToggle("TriggerEnabled", {
     Text = "Triggerbot",
-    Tooltip = "Shoots by itself while your crosshair is on an enemy",
+    Tooltip = "Shoots by itself where you look: the head is a headshot, the rest is a body shot",
     Default = false,
 })
 local TriggerOptions = TriggerBox:AddDependencyBox()
 local TriggerStatus = TriggerOptions:AddLabel("Ready", true)
-TriggerOptions:AddToggle("TriggerHead", { Text = "Shoot head", Default = true })
-TriggerOptions:AddToggle("TriggerBody", { Text = "Shoot body", Default = true })
 TriggerOptions:AddToggle("TriggerTeamCheck", {
     Text = "Team check",
     Tooltip = "Never shoots teammates",
@@ -255,12 +256,6 @@ TriggerOptions:AddToggle("TriggerAntiShield", {
     Text = "Anti riot shield",
     Tooltip = "Does not shoot enemies who face you with a Riot Shield",
     Default = true,
-})
-TriggerOptions:AddDropdown("TriggerMethod", {
-    Text = "Shoot method",
-    Tooltip = "Try another one if the gun does not fire",
-    Values = { "Auto", "Game", "Mouse", "Virtual" },
-    Default = 1,
 })
 TriggerOptions:SetupDependencies({ { Toggles.TriggerEnabled, true } })
 
@@ -570,7 +565,10 @@ end
 local ReleaseTrigger
 local NextTriggerChange = 0
 local TriggerStatusText = "Ready"
-local UsedShootMethod
+local LastTriggerPress = -math.huge
+local WatchedHumanoid, WatchedHealth
+local ShootOrder = Library.IsMobile and { "Game", "Virtual", "Mouse" } or { "Mouse", "Game", "Virtual" }
+local ShootIndex, ShootConfirmed, ShootTried = 1, false, 0
 local IsPanelOpen = false
 
 local function SetTriggerStatus(Text)
@@ -630,7 +628,7 @@ function ShootMethods.Game(Item)
 end
 
 function ShootMethods.Mouse()
-    if not mouse1press or not mouse1release or (isrbxactive and not isrbxactive()) then
+    if not mouse1press or not mouse1release then
         return nil
     end
     mouse1press()
@@ -653,18 +651,19 @@ function ShootMethods.Virtual()
     end
 end
 
-local function PressTrigger(Item)
-    local Order = { Options.TriggerMethod.Value }
-    if Order[1] == "Auto" then
-        Order = Library.IsMobile and { "Game", "Virtual", "Mouse" } or { "Mouse", "Game", "Virtual" }
-    end
+local function UseNextShootMethod()
+    ShootIndex = ShootIndex % #ShootOrder + 1
+    ShootConfirmed, ShootTried = false, 0
+end
 
-    for _, Name in Order do
-        local Release = ShootMethods[Name](Item)
+local function PressTrigger(Item)
+    for _ = 1, #ShootOrder do
+        local Release = ShootMethods[ShootOrder[ShootIndex]](Item)
         if Release then
-            UsedShootMethod = Name
+            LastTriggerPress = os.clock()
             return Release
         end
+        UseNextShootMethod()
     end
     return nil
 end
@@ -674,6 +673,29 @@ local function LetGoOfTrigger()
         ReleaseTrigger()
         ReleaseTrigger = nil
         NextTriggerChange = os.clock() + TriggerSearch.PauseTime
+    end
+end
+
+-- The enemy losing health right after a shot proves that the current way of shooting works.
+local function WatchDamage()
+    if WatchedHumanoid and WatchedHumanoid.Health < WatchedHealth then
+        WatchedHealth = WatchedHumanoid.Health
+        if os.clock() - LastTriggerPress <= TriggerSearch.DamageDelay then
+            ShootConfirmed = true
+        end
+    end
+end
+
+local function CountShootTime(Humanoid, DeltaTime)
+    if Humanoid ~= WatchedHumanoid or Humanoid.Health > WatchedHealth then
+        WatchedHumanoid, WatchedHealth = Humanoid, Humanoid.Health
+    end
+    if not ShootConfirmed then
+        ShootTried += DeltaTime
+        if ShootTried >= TriggerSearch.TryTime then
+            LetGoOfTrigger()
+            UseNextShootMethod()
+        end
     end
 end
 
@@ -766,7 +788,7 @@ local function GetCrosshairTarget(Camera)
     return nil
 end
 
--- Returns the reason to hold fire, or nil and the hit area when the shot is good.
+-- Returns the reason to hold fire, or nil, the hit area and the enemy's humanoid when the shot is good.
 local function CheckTriggerTarget(Camera)
     local Player, Character, Part = GetCrosshairTarget(Camera)
     if not Player or not GetLivingCharacter(Player) then
@@ -779,11 +801,6 @@ local function CheckTriggerTarget(Camera)
         return Relation == "Teammate" and "Teammate, not shooting" or "Ready"
     end
 
-    local IsHead = SimplifyName(Part.Name):find("head", 1, true) ~= nil
-    if not Toggles[IsHead and "TriggerHead" or "TriggerBody"].Value then
-        return "Ready"
-    end
-
     if Toggles.TriggerAntiKatana.Value and IsHolding(Player, Character, TriggerSearch.Katana) then
         return "Katana, not shooting"
     end
@@ -794,11 +811,13 @@ local function CheckTriggerTarget(Camera)
         end
     end
 
-    return nil, IsHead and "Head" or "Body"
+    local IsHead = SimplifyName(Part.Name):find("head", 1, true) ~= nil
+    return nil, IsHead and "head" or "body", Character:FindFirstChildOfClass("Humanoid")
 end
 
-local function UpdateTriggerbot(Camera)
-    if not Toggles.TriggerEnabled.Value or Library.Toggled or IsPanelOpen or not GetLivingCharacter(LocalPlayer) then
+local function UpdateTriggerbot(Camera, DeltaTime)
+    if not Toggles.TriggerEnabled.Value or Library.Toggled or IsPanelOpen or not GetLivingCharacter(LocalPlayer)
+        or (not Library.IsMobile and isrbxactive and not isrbxactive()) then
         LetGoOfTrigger()
         return
     end
@@ -817,8 +836,12 @@ local function UpdateTriggerbot(Camera)
         return
     end
 
-    local HoldFire, Area = CheckTriggerTarget(Camera)
-    SetTriggerStatus(HoldFire or "Shooting: " .. Area)
+    WatchDamage()
+    local HoldFire, Area, Humanoid = CheckTriggerTarget(Camera)
+    SetTriggerStatus(HoldFire or "Shooting the " .. Area)
+    if not HoldFire then
+        CountShootTime(Humanoid, DeltaTime)
+    end
 
     if ReleaseTrigger then
         if HoldFire or os.clock() >= NextTriggerChange then
@@ -828,7 +851,7 @@ local function UpdateTriggerbot(Camera)
         ReleaseTrigger = PressTrigger(Fighter.EquippedItem)
         NextTriggerChange = os.clock() + TriggerSearch.HoldTime
         if not ReleaseTrigger then
-            SetTriggerStatus("This shoot method does not work here")
+            SetTriggerStatus("This executor cannot shoot for you")
         end
     end
 end
@@ -887,7 +910,7 @@ local AimBinding = Config.Title .. "Aim"
 RunService:BindToRenderStep(AimBinding, Enum.RenderPriority.Camera.Value + 1, function(DeltaTime)
     UpdateSilentAim()
     UpdateAimbot(workspace.CurrentCamera, DeltaTime)
-    UpdateTriggerbot(workspace.CurrentCamera)
+    UpdateTriggerbot(workspace.CurrentCamera, DeltaTime)
     UpdateCircles()
 end)
 
@@ -2599,7 +2622,8 @@ local function DescribeFighters()
 
     table.insert(Lines, ("Hands: %s, mesh problem: %s"):format(tostring(HandsStatusText), tostring(HandMeshProblem)))
 
-    table.insert(Lines, ("Triggerbot: %s, shoot method %s"):format(TriggerStatusText, tostring(UsedShootMethod)))
+    table.insert(Lines, ("Triggerbot: %s, shoots with %s, %s"):format(
+        TriggerStatusText, ShootOrder[ShootIndex], ShootConfirmed and "damage seen" or "no damage seen yet"))
     for Name, Object in { Fighter = Fighter, Item = type(Fighter) == "table" and Fighter.EquippedItem or nil } do
         local Names = {}
         for Method in CollectMethods(Object) do
