@@ -66,8 +66,8 @@ local RivalsAim = {
     SyncInterval = 0.2,
 }
 
--- The weapon names are the ones shown in the game. How a gun is fired is not known from any source, so the
--- game's function is looked up by its name while the script runs: "Start...Shoot" and "Finish/Stop/End...Shoot".
+-- The weapon names are the ones shown in the game. How RIVALS fires a gun is not confirmed. The input names
+-- below are only a guess from memory. Functions are also looked up by name, and learned from the player's own shots.
 local TriggerSearch = {
     Katana = "katana",
     RiotShield = "riotshield",
@@ -78,6 +78,13 @@ local TriggerSearch = {
     TryTime = 1.5,
     DamageDelay = 1,
     MaxSkippedParts = 6,
+    StartInput = "StartShooting",
+    StopInput = "FinishShooting",
+    ShotWords = { "shoot", "fire", "firing", "attack" },
+    StartWords = { "start", "begin", "press" },
+    StopWords = { "finish", "stop", "end", "cancel", "release" },
+    -- Functions that only read or redraw something are never a shot, and some of them run every frame.
+    IgnoredFirstWords = { "get", "is", "can", "has", "update", "render", "set" },
 }
 
 if not game:IsLoaded() then
@@ -580,16 +587,17 @@ do
 end
 
 --// Triggerbot \\--
-local TriggerStatusText, ShootOrder, ShootIndex, ShootConfirmed, IsPanelOpen, CollectMethods, LetGoOfTrigger
-local FindFighter, UpdateTriggerbot, ShootTried
+local TriggerStatusText, IsPanelOpen, CollectMethods, LetGoOfTrigger, StopLearning, DescribeShooting
+local FindFighter, UpdateTriggerbot
 do
     local ReleaseTrigger
     local NextTriggerChange = 0
     TriggerStatusText = "Ready"
     local LastTriggerPress = -math.huge
     local WatchedHumanoid, WatchedHealth
-    ShootOrder = Library.IsMobile and { "Game", "Virtual", "Mouse" } or { "Mouse", "Game", "Virtual" }
-    ShootIndex, ShootConfirmed, ShootTried = 1, false, 0
+    local WayIndex, WayConfirmed, WayTried = 1, false, 0
+    local LessonNeeded = false
+    local Learned = {}
     IsPanelOpen = false
 
     local function SetTriggerStatus(Text)
@@ -620,73 +628,233 @@ do
         return Methods
     end
 
-    local function FindShootMethods(Item)
-        local Start, Stop
-        for Name, Method in CollectMethods(Item) do
-            local Key = Name:lower()
-            if Key:find("shoot", 1, true) then
-                if Key:find("^start") then
-                    Start = Method
-                elseif Key:find("^finish") or Key:find("^stop") or Key:find("^end") then
-                    Stop = Method
+    local function SimplifyName(Name)
+        return (Name:lower():gsub("%A", ""))
+    end
+
+    local function HasWord(Key, Words)
+        for _, Word in Words do
+            if Key:find(Word, 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+
+    -- Tells whether a name means pressing or letting go of the trigger.
+    local function GetShotKind(Name)
+        local Key = SimplifyName(Name)
+        if not HasWord(Key, TriggerSearch.ShotWords) then
+            return nil
+        elseif HasWord(Key, TriggerSearch.StopWords) then
+            return "Stop"
+        elseif HasWord(Key, TriggerSearch.StartWords) then
+            return "Start"
+        end
+        return "Unclear"
+    end
+
+    -- Compares the whole first word, so "CanShoot" is ignored but "CancelShooting" is not.
+    local function IsIgnoredFunction(Name)
+        local FirstWord = Name:match("^_*(%a%l*)")
+        return FirstWord == nil or table.find(TriggerSearch.IgnoredFirstWords, FirstWord:lower()) ~= nil
+    end
+
+    -- Runs a game function the way the game would: in its own thread, so a function that waits cannot hold up
+    -- the render loop, and with the identity of a normal game script.
+    local IsOwnCall = false
+
+    local function CallGame(Method, Arguments)
+        local Worked = true
+        IsOwnCall = true
+        task.spawn(function()
+            local OldIdentity = getthreadidentity and setthreadidentity and getthreadidentity()
+            if OldIdentity then
+                setthreadidentity(2)
+            end
+            Worked = pcall(Method, table.unpack(Arguments, 1, Arguments.n))
+            if OldIdentity then
+                setthreadidentity(OldIdentity)
+            end
+        end)
+        IsOwnCall = false
+        return Worked
+    end
+
+    local function CallShot(Object, Shot)
+        local Method = Object[Shot.Name]
+        if type(Method) ~= "function" then
+            return false
+        end
+
+        local Arguments = table.pack(table.unpack(Shot.Arguments, 1, Shot.Arguments.n))
+        if Shot.TakesSelf then
+            table.insert(Arguments, 1, Object)
+            Arguments.n += 1
+        end
+        return CallGame(Method, Arguments)
+    end
+
+    -- Every known way to pull the trigger through the local fighter, the learned one first.
+    local function GetWays(Fighter)
+        local Item = Fighter.EquippedItem
+        local Ways = {}
+
+        if Learned.Start then
+            table.insert(Ways, { Object = Learned.OnFighter and Fighter or Item, Start = Learned.Start, Stop = Learned.Stop })
+        end
+
+        for _, Object in { Item, Fighter } do
+            local Names = {}
+            for Name in CollectMethods(Object) do
+                local Kind = not IsIgnoredFunction(Name) and GetShotKind(Name)
+                -- The shortest name is the plain action, longer ones are details such as effects.
+                if Kind and (not Names[Kind] or #Name < #Names[Kind]) then
+                    Names[Kind] = Name
                 end
             end
-        end
-        return Start, Stop
-    end
-
-    -- Each method presses the trigger and returns the function that lets go of it, or nil if it cannot be used.
-    local ShootMethods = {}
-
-    function ShootMethods.Game(Item)
-        local Start, Stop = FindShootMethods(Item)
-        if not Start or not Stop or not pcall(Start, Item) then
-            return nil
-        end
-        return function()
-            pcall(Stop, Item)
-        end
-    end
-
-    function ShootMethods.Mouse()
-        if not mouse1press or not mouse1release then
-            return nil
-        end
-        mouse1press()
-        return mouse1release
-    end
-
-    function ShootMethods.Virtual()
-        local Center = workspace.CurrentCamera.ViewportSize / 2
-        local function Send(IsDown)
-            return pcall(function()
-                game:GetService("VirtualInputManager"):SendMouseButtonEvent(Center.X, Center.Y, 0, IsDown, game, 0)
-            end)
-        end
-
-        if not Send(true) then
-            return nil
-        end
-        return function()
-            Send(false)
-        end
-    end
-
-    local function UseNextShootMethod()
-        ShootIndex = ShootIndex % #ShootOrder + 1
-        ShootConfirmed, ShootTried = false, 0
-    end
-
-    local function PressTrigger(Item)
-        for _ = 1, #ShootOrder do
-            local Release = ShootMethods[ShootOrder[ShootIndex]](Item)
-            if Release then
-                LastTriggerPress = os.clock()
-                return Release
+            if Names.Start and Names.Stop then
+                table.insert(Ways, {
+                    Object = Object,
+                    Start = { Name = Names.Start, TakesSelf = true, Arguments = { n = 0 } },
+                    Stop = { Name = Names.Stop, TakesSelf = true, Arguments = { n = 0 } },
+                })
             end
-            UseNextShootMethod()
+            if type(Object.Input) == "function" then
+                table.insert(Ways, {
+                    Object = Object,
+                    Start = { Name = "Input", TakesSelf = true, Arguments = { n = 1, TriggerSearch.StartInput } },
+                    Stop = { Name = "Input", TakesSelf = true, Arguments = { n = 1, TriggerSearch.StopInput } },
+                })
+            end
         end
+
+        return Ways
+    end
+
+    local function AskForLesson()
+        WayConfirmed, WayTried = false, 0
+        if not LessonNeeded then
+            LessonNeeded = true
+            Library:Notify("Triggerbot: shoot once yourself, so it can learn how your gun fires", 8)
+        end
+    end
+
+    local function UseNextWay(WayCount)
+        WayConfirmed, WayTried = false, 0
+        WayIndex += 1
+        if WayIndex > WayCount then
+            WayIndex = 1
+            Learned = {}
+            AskForLesson()
+        end
+    end
+
+    local function PressTrigger(Fighter)
+        local Ways = GetWays(Fighter)
+        for _ = 1, #Ways do
+            local Way = Ways[math.min(WayIndex, #Ways)]
+            if CallShot(Way.Object, Way.Start) then
+                LastTriggerPress = os.clock()
+                return function()
+                    if Way.Stop then
+                        CallShot(Way.Object, Way.Stop)
+                    end
+                end
+            end
+            UseNextWay(#Ways)
+        end
+        AskForLesson()
         return nil
+    end
+
+    -- Learning: while it is not known how the gun fires, the functions of the fighter and the held item are
+    -- watched. When the player shoots, the first call that speaks of shooting is the one to repeat.
+    local Watched = {}
+    local WatchedFighter, WatchedItem
+
+    local function NoticeCall(Object, Name, ...)
+        local Kind = GetShotKind(Name)
+        for Index = 1, select("#", ...) do
+            local Argument = select(Index, ...)
+            if type(Argument) == "string" then
+                Kind = GetShotKind(Argument) or Kind
+            end
+        end
+        if not Kind or (Kind == "Stop" and not Learned.Start) then
+            return
+        end
+
+        local Slot = Kind == "Stop" and "Stop" or "Start"
+        if Learned[Slot] or (Slot == "Stop" and Learned.OnFighter ~= (Object == WatchedFighter)) then
+            return
+        end
+
+        local TakesSelf = (...) == Object
+        Learned[Slot] = {
+            Name = Name,
+            TakesSelf = TakesSelf,
+            Arguments = TakesSelf and table.pack(select(2, ...)) or table.pack(...),
+        }
+        if Slot == "Start" then
+            Learned.OnFighter = Object == WatchedFighter
+            WayIndex, WayConfirmed, WayTried = 1, false, 0
+            LessonNeeded = false
+        end
+    end
+
+    function StopLearning()
+        for _, Entry in Watched do
+            if rawget(Entry.Object, Entry.Name) == Entry.Wrapper then
+                rawset(Entry.Object, Entry.Name, Entry.Prior)
+            end
+        end
+        table.clear(Watched)
+        WatchedFighter, WatchedItem = nil, nil
+    end
+
+    local function WatchObject(Object)
+        for Name, Method in CollectMethods(Object) do
+            if IsIgnoredFunction(Name) or Name:sub(1, 2) == "__" then
+                continue
+            end
+
+            local function Wrapper(...)
+                if not IsOwnCall then
+                    pcall(NoticeCall, Object, Name, ...)
+                end
+                return Method(...)
+            end
+            table.insert(Watched, { Object = Object, Name = Name, Prior = rawget(Object, Name), Wrapper = Wrapper })
+            rawset(Object, Name, Wrapper)
+        end
+    end
+
+    local function UpdateLearning(Fighter)
+        local Item = Fighter.EquippedItem
+        if WayConfirmed or (Learned.Start and Learned.Stop) then
+            StopLearning()
+        elseif Fighter ~= WatchedFighter or Item ~= WatchedItem then
+            StopLearning()
+            WatchedFighter, WatchedItem = Fighter, Item
+            pcall(WatchObject, Fighter)
+            pcall(WatchObject, Item)
+        end
+    end
+
+    function DescribeShooting(Fighter)
+        local Lines = { ("Shooting: %s, lesson needed: %s"):format(
+            WayConfirmed and "damage seen" or "no damage seen yet", tostring(LessonNeeded)) }
+        for Index, Way in GetWays(Fighter) do
+            local Words = { Way.Start.Name }
+            for Argument = 1, Way.Start.Arguments.n do
+                table.insert(Words, tostring(Way.Start.Arguments[Argument]))
+            end
+            table.insert(Lines, ("  way %d%s: %s on the %s%s"):format(Index, Index == WayIndex and " (in use)" or "",
+                table.concat(Words, " "), Way.Object == Fighter and "fighter" or "item",
+                Index == 1 and Learned.Start and ", learned" or ""))
+        end
+        return table.concat(Lines, "\n")
     end
 
     function LetGoOfTrigger()
@@ -702,20 +870,21 @@ do
         if WatchedHumanoid and WatchedHumanoid.Health < WatchedHealth then
             WatchedHealth = WatchedHumanoid.Health
             if os.clock() - LastTriggerPress <= TriggerSearch.DamageDelay then
-                ShootConfirmed = true
+                WayConfirmed = true
+                LessonNeeded = false
             end
         end
     end
 
-    local function CountShootTime(Humanoid, DeltaTime)
+    local function CountShootTime(Fighter, Humanoid, DeltaTime)
         if Humanoid ~= WatchedHumanoid or Humanoid.Health > WatchedHealth then
             WatchedHumanoid, WatchedHealth = Humanoid, Humanoid.Health
         end
-        if not ShootConfirmed then
-            ShootTried += DeltaTime
-            if ShootTried >= TriggerSearch.TryTime then
+        if not WayConfirmed then
+            WayTried += DeltaTime
+            if WayTried >= TriggerSearch.TryTime then
                 LetGoOfTrigger()
-                UseNextShootMethod()
+                UseNextWay(#GetWays(Fighter))
             end
         end
     end
@@ -739,10 +908,6 @@ do
             end
         end
         return nil
-    end
-
-    local function SimplifyName(Name)
-        return (Name:lower():gsub("%A", ""))
     end
 
     -- The held weapon comes from the enemy's fighter. Without it, a model named after the weapon is looked for in
@@ -840,6 +1005,9 @@ do
         if not Toggles.TriggerEnabled.Value or Library.Toggled or IsPanelOpen or not GetLivingCharacter(LocalPlayer)
             or (not Library.IsMobile and isrbxactive and not isrbxactive()) then
             LetGoOfTrigger()
+            if not Toggles.TriggerEnabled.Value then
+                StopLearning()
+            end
             return
         end
 
@@ -853,32 +1021,33 @@ do
         local Fighter = Controller.LocalFighter
         if type(Fighter) ~= "table" or not IsHoldingGun(Fighter) then
             LetGoOfTrigger()
+            StopLearning()
             SetTriggerStatus("Waiting for a gun")
             return
         end
 
         WatchDamage()
         local HoldFire, Area, Humanoid = CheckTriggerTarget(Camera)
-        SetTriggerStatus(HoldFire or "Shooting the " .. Area)
+        SetTriggerStatus(LessonNeeded and "Shoot once yourself, so it can learn how your gun fires"
+            or HoldFire or "Shooting the " .. Area)
         if not HoldFire then
-            CountShootTime(Humanoid, DeltaTime)
+            CountShootTime(Fighter, Humanoid, DeltaTime)
         end
+        UpdateLearning(Fighter)
 
         if ReleaseTrigger then
             if HoldFire or os.clock() >= NextTriggerChange then
                 LetGoOfTrigger()
             end
         elseif not HoldFire and os.clock() >= NextTriggerChange then
-            ReleaseTrigger = PressTrigger(Fighter.EquippedItem)
+            ReleaseTrigger = PressTrigger(Fighter)
             NextTriggerChange = os.clock() + TriggerSearch.HoldTime
-            if not ReleaseTrigger then
-                SetTriggerStatus("This executor cannot shoot for you")
-            end
         end
     end
 
     Toggles.TriggerEnabled:OnChanged(function()
         LetGoOfTrigger()
+        StopLearning()
         SetTriggerStatus("Ready")
     end)
 end
@@ -940,6 +1109,7 @@ do
     Library:OnUnload(function()
         RunService:UnbindFromRenderStep(AimBinding)
         LetGoOfTrigger()
+        StopLearning()
         StopSilentAim()
         FovGui:Destroy()
     end)
@@ -2712,8 +2882,10 @@ do
 
         table.insert(Lines, ("Hands: %s, mesh problem: %s"):format(tostring(HandsStatusText), tostring(HandMeshProblem)))
 
-        table.insert(Lines, ("Triggerbot: %s, shoots with %s, %s"):format(
-            TriggerStatusText, ShootOrder[ShootIndex], ShootConfirmed and "damage seen" or "no damage seen yet"))
+        table.insert(Lines, "Triggerbot: " .. TriggerStatusText)
+        if type(Fighter) == "table" and type(Fighter.EquippedItem) == "table" then
+            table.insert(Lines, DescribeShooting(Fighter))
+        end
         for Name, Object in { Fighter = Fighter, Item = type(Fighter) == "table" and Fighter.EquippedItem or nil } do
             local Names = {}
             for Method in CollectMethods(Object) do
