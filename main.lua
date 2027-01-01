@@ -311,13 +311,15 @@ do
         end
 
         -------------------------------------------------------------------
-        -- 5. __index guard (b7 section 5)
+        -- 5. __index / __newindex guard (b7 section 5 + anti-crash)
         -------------------------------------------------------------------
         if hookmetamethod then
             local gameMeta = getrawmetatable(game)
             if gameMeta then
                 local oldIndex = gameMeta.__index
+                local oldNewIndex = gameMeta.__newindex
 
+                -- b7: guard __index
                 hookmetamethod(game, "__index", newcclosure and newcclosure(function(self, key)
                     if checkcaller and checkcaller() then
                         return oldIndex(self, key)
@@ -328,6 +330,31 @@ do
                     end
                     return oldIndex(self, key)
                 end) or oldIndex)
+
+                -- Anti-crash: guard __newindex (only if the executor has one to fall back to)
+                if oldNewIndex then
+                    hookmetamethod(game, "__newindex", newcclosure and newcclosure(function(self, key, value)
+                        if typeof(self) == "Instance" then
+                            if key == "Parent" and value == nil and IsProtected(self) then
+                                return
+                            end
+                            if typeof(value) == "CFrame" then
+                                if HasBadNumber(value:GetComponents()) then return end
+                            elseif typeof(value) == "Vector3" then
+                                if HasBadNumber(value.X, value.Y, value.Z) then return end
+                            end
+                            if type(value) == "number"
+                                and (value ~= value or value == math.huge or value == -math.huge) then
+                                if key == "Health" or key == "MaxHealth" or key == "WalkSpeed"
+                                    or key == "JumpPower" or key == "JumpHeight"
+                                    or key == "HipHeight" or key == "Transparency" then
+                                    return
+                                end
+                            end
+                        end
+                        return oldNewIndex(self, key, value)
+                    end) or oldNewIndex)
+                end
             end
         end
     end
