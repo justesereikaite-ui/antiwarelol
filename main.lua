@@ -120,16 +120,71 @@ do
         local AcLogService   = cloneref(game:GetService("LogService"))
         local localPlayer    = AcPlayers.LocalPlayer
 
-        -- 1. __namecall hook: blocks :Kick(), AC remotes, analytics HTTP calls
+        -- Anti-crash: checks whether an Instance must not be destroyed or reparented.
+        local function IsProtected(inst)
+            if not (typeof(inst) == "Instance") then return false end
+            if inst == localPlayer then return true end
+            local ok, cam = pcall(function() return workspace.CurrentCamera end)
+            if ok and inst == cam then return true end
+            for _, name in { "PlayerGui", "Backpack", "PlayerScripts" } do
+                local ok2, child = pcall(function() return localPlayer:FindFirstChild(name) end)
+                if ok2 and child and inst == child then return true end
+            end
+            local ok3, char = pcall(function() return localPlayer.Character end)
+            if ok3 and char and inst == char then return true end
+            return false
+        end
+
+        -- Anti-crash: returns true when any number in the tuple is NaN or infinity.
+        local function HasBadNumber(...)
+            for i = 1, select("#", ...) do
+                local v = select(i, ...)
+                if type(v) == "number" and (v ~= v or v == math.huge or v == -math.huge) then
+                    return true
+                end
+            end
+            return false
+        end
+
+        -- 1. __namecall hook: blocks kicks, AC remotes, analytics, crashes
         local oldNamecall
         local wrappedNamecall
         local appliedNamecall
         if hookmetamethod then
             wrappedNamecall = function(self, ...)
                 local method = getnamecallmethod()
+
+                -- Anti-kick
                 if method == "Kick" and self == localPlayer then
                     return nil
                 end
+
+                -- Anti-crash: block destroying or removing protected instances
+                if (method == "Destroy" or method == "Remove" or method == "remove"
+                    or method == "ClearAllChildren") and IsProtected(self) then
+                    return nil
+                end
+
+                -- Anti-crash: block game:Shutdown()
+                if method == "Shutdown" and self == game then
+                    return nil
+                end
+
+                -- Anti-crash: block SetPrimaryPartCFrame / PivotTo with NaN/inf
+                if (method == "SetPrimaryPartCFrame" or method == "PivotTo"
+                    or method == "TranslateBy" or method == "MoveTo") then
+                    local args = { ... }
+                    if #args > 0 and typeof(args[1]) == "CFrame" then
+                        if HasBadNumber(args[1]:GetComponents()) then
+                            return nil
+                        end
+                    elseif #args > 0 and typeof(args[1]) == "Vector3" then
+                        if HasBadNumber(args[1].X, args[1].Y, args[1].Z) then
+                            return nil
+                        end
+                    end
+                end
+
                 --[[UNMEASURED: replace patterns with real remote paths from ReplicatedStorage.Remotes.
                     Look for children named "AntiCheat", "Validate", "Heartbeat", "Integrity", "Report".]]
                 if method == "FireServer" and typeof(self) == "Instance" and self:IsA("RemoteEvent") then
@@ -154,6 +209,45 @@ do
             end
             appliedNamecall = newcclosure and newcclosure(wrappedNamecall) or wrappedNamecall
             oldNamecall = hookmetamethod(game, "__namecall", appliedNamecall)
+        end
+
+        -- 1b. __newindex hook: blocks NaN/inf property writes and parent removal on protected instances
+        local oldNewIndex
+        local appliedNewIndex
+        if hookmetamethod then
+            local gameMeta = getrawmetatable(game)
+            if gameMeta then
+                oldNewIndex = gameMeta.__newindex
+                local function newIndexHook(self, key, value)
+                    if typeof(self) == "Instance" then
+                        -- Anti-crash: block Parent = nil on protected instances
+                        if key == "Parent" and value == nil and IsProtected(self) then
+                            return nil
+                        end
+                        -- Anti-crash: block NaN/inf CFrame, Position, Velocity assignments
+                        if typeof(value) == "CFrame" then
+                            if HasBadNumber(value:GetComponents()) then
+                                return nil
+                            end
+                        elseif typeof(value) == "Vector3" then
+                            if HasBadNumber(value.X, value.Y, value.Z) then
+                                return nil
+                            end
+                        end
+                        -- Anti-crash: block NaN/inf on numeric properties that crash the engine
+                        if type(value) == "number" and (value ~= value or value == math.huge or value == -math.huge) then
+                            if key == "Health" or key == "MaxHealth" or key == "WalkSpeed"
+                                or key == "JumpPower" or key == "JumpHeight"
+                                or key == "HipHeight" or key == "Transparency" then
+                                return nil
+                            end
+                        end
+                    end
+                    return oldNewIndex(self, key, value)
+                end
+                appliedNewIndex = newcclosure and newcclosure(newIndexHook) or newIndexHook
+                hookmetamethod(game, "__newindex", appliedNewIndex)
+            end
         end
 
         -- 2. Kill AC listener connections on ScriptContext.Error and LogService.MessageOut
@@ -223,7 +317,7 @@ do
             end
         end
 
-        -- 5. Self-healing watchdog: re-applies hooks if anything removes them.
+        -- 5. Self-healing watchdog: re-applies all hooks if anything removes them.
         --    Runs on Heartbeat and a separate spawn loop for redundancy. Survives menu unload.
         local acAlive = true
         local function ApplyHooks()
@@ -232,6 +326,9 @@ do
                 if gameMeta then
                     if appliedNamecall and gameMeta.__namecall ~= appliedNamecall then
                         oldNamecall = hookmetamethod(game, "__namecall", appliedNamecall)
+                    end
+                    if appliedNewIndex and gameMeta.__newindex ~= appliedNewIndex then
+                        oldNewIndex = hookmetamethod(game, "__newindex", appliedNewIndex)
                     end
                     if appliedIndex and gameMeta.__index ~= appliedIndex then
                         oldIndex = hookmetamethod(game, "__index", appliedIndex)
