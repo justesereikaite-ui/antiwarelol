@@ -96,6 +96,7 @@ end
 -- Adapted from b7_ac_bypass_1.lua. Runs before the menu loads so the AC cannot kick the player
 -- during LinoriaLib download. Every game-specific pattern is marked UNMEASURED and matched by
 -- name instead of hardcoded, so it either works on the live build or does nothing.
+-- The bypass survives menu unload and re-applies itself if anything unhooks it.
 local AcCleanups = {}
 do
     local hookfunction     = hookfunction
@@ -121,8 +122,10 @@ do
 
         -- 1. __namecall hook: blocks :Kick(), AC remotes, analytics HTTP calls
         local oldNamecall
+        local wrappedNamecall
+        local appliedNamecall
         if hookmetamethod then
-            local function wrappedNamecall(self, ...)
+            wrappedNamecall = function(self, ...)
                 local method = getnamecallmethod()
                 if method == "Kick" and self == localPlayer then
                     return nil
@@ -149,11 +152,8 @@ do
                 end
                 return oldNamecall(self, ...)
             end
-            oldNamecall = hookmetamethod(game, "__namecall",
-                newcclosure and newcclosure(wrappedNamecall) or wrappedNamecall)
-            AcCleanups[#AcCleanups + 1] = function()
-                pcall(hookmetamethod, game, "__namecall", oldNamecall)
-            end
+            appliedNamecall = newcclosure and newcclosure(wrappedNamecall) or wrappedNamecall
+            oldNamecall = hookmetamethod(game, "__namecall", appliedNamecall)
         end
 
         -- 2. Kill AC listener connections on ScriptContext.Error and LogService.MessageOut
@@ -172,16 +172,12 @@ do
             --[[UNMEASURED: if the game binds BindableEvents for AC communication, add them here.]]
         end
         SweepConnections()
-        local sweepConn = AcRunService.Heartbeat:Connect(function()
-            if math.random() > 0.016 then return end
-            SweepConnections()
-        end)
-        AcCleanups[#AcCleanups + 1] = function() sweepConn:Disconnect() end
 
         -- 3. Hook AC entry points in Controllers
         --[[UNMEASURED: search PlayerScripts.Controllers for modules whose name contains
             "AntiCheat", "Integrity", "Validate", or "Security". Hook their validation functions.]]
-        if hookfunction then
+        local function HookAcModules()
+            if not hookfunction then return end
             pcall(function()
                 local scripts = localPlayer:FindFirstChild("PlayerScripts")
                 local controllers = scripts and scripts:FindFirstChild("Controllers")
@@ -206,24 +202,77 @@ do
                 end
             end)
         end
+        HookAcModules()
 
         -- 4. __index guard: hides executor globals from AC probes on the game metatable
+        local oldIndex
+        local appliedIndex
         if hookmetamethod then
             local gameMeta = getrawmetatable(game)
             if gameMeta then
-                local oldIndex = gameMeta.__index
-                hookmetamethod(game, "__index", newcclosure and newcclosure(function(self, key)
+                oldIndex = gameMeta.__index
+                local indexHook = function(self, key)
                     if checkcaller and checkcaller() then
                         return oldIndex(self, key)
                     end
                     --[[UNMEASURED: add property names the AC probes for, e.g. executor-specific services.]]
                     return oldIndex(self, key)
-                end) or oldIndex)
-                AcCleanups[#AcCleanups + 1] = function()
-                    pcall(hookmetamethod, game, "__index", oldIndex)
                 end
+                appliedIndex = newcclosure and newcclosure(indexHook) or indexHook
+                hookmetamethod(game, "__index", appliedIndex)
             end
         end
+
+        -- 5. Self-healing watchdog: re-applies hooks if anything removes them.
+        --    Runs on Heartbeat and a separate spawn loop for redundancy. Survives menu unload.
+        local acAlive = true
+        local function ApplyHooks()
+            if hookmetamethod then
+                local gameMeta = getrawmetatable(game)
+                if gameMeta then
+                    if appliedNamecall and gameMeta.__namecall ~= appliedNamecall then
+                        oldNamecall = hookmetamethod(game, "__namecall", appliedNamecall)
+                    end
+                    if appliedIndex and gameMeta.__index ~= appliedIndex then
+                        oldIndex = hookmetamethod(game, "__index", appliedIndex)
+                    end
+                end
+            end
+            SweepConnections()
+        end
+
+        local function StartWatchdog()
+            local conn
+            conn = AcRunService.Heartbeat:Connect(function()
+                if not acAlive then pcall(function() conn:Disconnect() end) return end
+                if math.random() > 0.016 then return end
+                pcall(ApplyHooks)
+            end)
+            return conn
+        end
+
+        local watchdog1 = StartWatchdog()
+        local watchdog2 = StartWatchdog()
+
+        -- Spawn loop: even if both Heartbeat connections are killed, this keeps going.
+        task.spawn(function()
+            while acAlive do
+                task.wait(2)
+                pcall(ApplyHooks)
+                if not watchdog1.Connected then watchdog1 = StartWatchdog() end
+                if not watchdog2.Connected then watchdog2 = StartWatchdog() end
+            end
+        end)
+
+        -- Re-hook AC modules periodically in case new ones load after teleport.
+        task.spawn(function()
+            while acAlive do
+                task.wait(10)
+                pcall(HookAcModules)
+            end
+        end)
+
+        AcCleanups[#AcCleanups + 1] = function() acAlive = false end
     end
 end
 
@@ -262,12 +311,6 @@ local LocalPlayer = Players.LocalPlayer
 
 local Library = Import("Library.lua")
 Env.AntiwareLibrary = Library
-
-Library:OnUnload(function()
-    for i = #AcCleanups, 1, -1 do
-        pcall(AcCleanups[i])
-    end
-end)
 
 local Options = Library.Options
 local Toggles = Library.Toggles
