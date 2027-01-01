@@ -1466,49 +1466,91 @@ do
         end
     end
 
-    local function StopHands()
-        SetViewUser("Hands", nil)
-        for Arm in HiddenArms do
-            ShowArm(Arm)
-        end
+    local function ClearHands()
         for _, Hand in HandParts do
             Hand.Root:Destroy()
         end
         table.clear(HandParts)
     end
 
-    local HandsLoading = false
+    local function StopHands()
+        SetViewUser("Hands", nil)
+        for Arm in HiddenArms do
+            ShowArm(Arm)
+        end
+        ClearHands()
+    end
+
+    -- The simple model is small and is fetched as soon as the script starts, so the hands appear at once.
+    -- The detailed one can take many seconds. It loads in the background and then replaces the simple one.
+    local SimpleModel, SimpleProblem
+    local SimpleLoading, MeshStarted = false, false
+    local DetailedModelDelay = 1
+
+    local function LoadSimpleModel()
+        if SimpleModel or SimpleLoading then
+            return
+        end
+        SimpleLoading = true
+        local Loaded, Result = pcall(LoadHandTriangles)
+        if Loaded then
+            SimpleModel = Result
+        else
+            SimpleProblem = Result
+        end
+        SimpleLoading = false
+    end
+
+    local function LoadDetailedModel()
+        if MeshStarted then
+            return
+        end
+        MeshStarted = true
+        local Loaded, Result = pcall(LoadHandMeshes)
+        if Loaded then
+            HandModel = Result
+            ClearHands()
+        else
+            HandMeshProblem = Result
+            MeshStarted = false
+        end
+    end
+
+    local StartingHands = false
 
     local function StartHands()
-        if HandsLoading then
+        if StartingHands then
+            return
+        end
+        StartingHands = true
+
+        if not HandModel then
+            task.spawn(LoadSimpleModel)
+            while SimpleLoading do
+                SetHandsStatus("Loading...")
+                task.wait()
+            end
+            HandModel = HandModel or SimpleModel
+        end
+        if not HandModel then
+            LoadDetailedModel()
+        end
+        StartingHands = false
+
+        if Library.Unloaded or not Toggles.HandsEnabled.Value then
+            return
+        elseif not HandModel then
+            Library:Notify("Valorant hands: " .. tostring(SimpleProblem), 8)
+            Toggles.HandsEnabled:SetValue(false)
             return
         end
 
-        if not HandModel then
-            HandsLoading = true
-            SetHandsStatus("Loading...")
-
-            local Loaded, Result = pcall(LoadHandMeshes)
-            if not Loaded then
-                HandMeshProblem = Result
-                Loaded, Result = pcall(LoadHandTriangles)
-            end
-            HandsLoading = false
-
-            if Library.Unloaded then
-                return
-            elseif not Loaded then
-                Library:Notify("Valorant hands: " .. tostring(Result), 8)
-                Toggles.HandsEnabled:SetValue(false)
-                return
-            end
-            HandModel = Result
-        end
-
-        if Toggles.HandsEnabled.Value then
-            SetViewUser("Hands", UpdateHands)
-        end
+        SetViewUser("Hands", UpdateHands)
+        -- Some executors stop the game while they download, so the hands are shown first.
+        task.delay(DetailedModelDelay, LoadDetailedModel)
     end
+
+    task.spawn(LoadSimpleModel)
 
     Toggles.HandsEnabled:OnChanged(function()
         if Toggles.HandsEnabled.Value then
