@@ -66,6 +66,17 @@ local RivalsAim = {
     SyncInterval = 0.2,
 }
 
+-- The weapon names are the ones shown in the game. How a gun is fired is not known from any source, so the
+-- game's function is looked up by its name while the script runs: "Start...Shoot" and "Finish/Stop/End...Shoot".
+local TriggerSearch = {
+    Katana = "katana",
+    RiotShield = "riotshield",
+    Range = 5000,
+    HoldTime = 0.05,
+    PauseTime = 0.05,
+    MaxSkippedParts = 6,
+}
+
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
@@ -219,6 +230,39 @@ AimbotOptions:AddSlider("AimbotSmoothness", {
     Suffix = "%",
 })
 AimbotOptions:SetupDependencies({ { Toggles.AimbotEnabled, true } })
+
+local TriggerBox = Tabs.Main:AddLeftGroupbox("Triggerbot")
+TriggerBox:AddToggle("TriggerEnabled", {
+    Text = "Triggerbot",
+    Tooltip = "Shoots by itself while your crosshair is on an enemy",
+    Default = false,
+})
+local TriggerOptions = TriggerBox:AddDependencyBox()
+local TriggerStatus = TriggerOptions:AddLabel("Ready", true)
+TriggerOptions:AddToggle("TriggerHead", { Text = "Shoot head", Default = true })
+TriggerOptions:AddToggle("TriggerBody", { Text = "Shoot body", Default = true })
+TriggerOptions:AddToggle("TriggerTeamCheck", {
+    Text = "Team check",
+    Tooltip = "Never shoots teammates",
+    Default = true,
+})
+TriggerOptions:AddToggle("TriggerAntiKatana", {
+    Text = "Anti katana",
+    Tooltip = "Does not shoot enemies who hold a Katana, so they cannot send your bullets back",
+    Default = true,
+})
+TriggerOptions:AddToggle("TriggerAntiShield", {
+    Text = "Anti riot shield",
+    Tooltip = "Does not shoot enemies who face you with a Riot Shield",
+    Default = true,
+})
+TriggerOptions:AddDropdown("TriggerMethod", {
+    Text = "Shoot method",
+    Tooltip = "Try another one if the gun does not fire",
+    Values = { "Auto", "Game", "Mouse", "Virtual" },
+    Default = 1,
+})
+TriggerOptions:SetupDependencies({ { Toggles.TriggerEnabled, true } })
 
 --// Gui helpers \\--
 local function ParentGui(Gui)
@@ -522,6 +566,278 @@ local function UpdateAimbot(Camera, DeltaTime)
     end
 end
 
+--// Triggerbot \\--
+local ReleaseTrigger
+local NextTriggerChange = 0
+local TriggerStatusText = "Ready"
+local UsedShootMethod
+local IsPanelOpen = false
+
+local function SetTriggerStatus(Text)
+    if TriggerStatusText ~= Text then
+        TriggerStatusText = Text
+        TriggerStatus:SetText(Text)
+    end
+end
+
+-- Collects the functions of an object and of every class it inherits from.
+local function CollectMethods(Object)
+    local Methods = {}
+    local GetMetatable = getrawmetatable or getmetatable
+
+    for _ = 1, 8 do
+        if type(Object) ~= "table" then
+            break
+        end
+        for Name, Value in next, Object do
+            if type(Name) == "string" and type(Value) == "function" and not Methods[Name] then
+                Methods[Name] = Value
+            end
+        end
+        local Meta = GetMetatable(Object)
+        Object = type(Meta) == "table" and rawget(Meta, "__index") or nil
+    end
+
+    return Methods
+end
+
+local function FindShootMethods(Item)
+    local Start, Stop
+    for Name, Method in CollectMethods(Item) do
+        local Key = Name:lower()
+        if Key:find("shoot", 1, true) then
+            if Key:find("^start") then
+                Start = Method
+            elseif Key:find("^finish") or Key:find("^stop") or Key:find("^end") then
+                Stop = Method
+            end
+        end
+    end
+    return Start, Stop
+end
+
+-- Each method presses the trigger and returns the function that lets go of it, or nil if it cannot be used.
+local ShootMethods = {}
+
+function ShootMethods.Game(Item)
+    local Start, Stop = FindShootMethods(Item)
+    if not Start or not Stop or not pcall(Start, Item) then
+        return nil
+    end
+    return function()
+        pcall(Stop, Item)
+    end
+end
+
+function ShootMethods.Mouse()
+    if not mouse1press or not mouse1release or (isrbxactive and not isrbxactive()) then
+        return nil
+    end
+    mouse1press()
+    return mouse1release
+end
+
+function ShootMethods.Virtual()
+    local Center = workspace.CurrentCamera.ViewportSize / 2
+    local function Send(IsDown)
+        return pcall(function()
+            game:GetService("VirtualInputManager"):SendMouseButtonEvent(Center.X, Center.Y, 0, IsDown, game, 0)
+        end)
+    end
+
+    if not Send(true) then
+        return nil
+    end
+    return function()
+        Send(false)
+    end
+end
+
+local function PressTrigger(Item)
+    local Order = { Options.TriggerMethod.Value }
+    if Order[1] == "Auto" then
+        Order = Library.IsMobile and { "Game", "Virtual", "Mouse" } or { "Mouse", "Game", "Virtual" }
+    end
+
+    for _, Name in Order do
+        local Release = ShootMethods[Name](Item)
+        if Release then
+            UsedShootMethod = Name
+            return Release
+        end
+    end
+    return nil
+end
+
+local function LetGoOfTrigger()
+    if ReleaseTrigger then
+        ReleaseTrigger()
+        ReleaseTrigger = nil
+        NextTriggerChange = os.clock() + TriggerSearch.PauseTime
+    end
+end
+
+local function FindFighter(Player)
+    local Loaded, Controller = pcall(GetController, RivalsAim.Fighter)
+    if not Loaded then
+        return nil
+    end
+
+    for _, Value in next, Controller do
+        if type(Value) == "table" then
+            if rawget(Value, "Player") == Player then
+                return Value
+            end
+            for Key, Inner in next, Value do
+                if type(Inner) == "table" and (Key == Player or rawget(Inner, "Player") == Player) then
+                    return Inner
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function SimplifyName(Name)
+    return (Name:lower():gsub("%A", ""))
+end
+
+-- The held weapon comes from the enemy's fighter. Without it, a model named after the weapon is looked for in
+-- the enemy's character and among the view models that carry the enemy's name.
+local function IsHolding(Player, Character, Weapon)
+    local Fighter = FindFighter(Player)
+    local Item = Fighter and Fighter.EquippedItem
+    if type(Item) == "table" then
+        local Info = type(Item.Info) == "table" and Item.Info or {}
+        for _, Name in { Item.Name, Info.Name } do
+            if type(Name) == "string" then
+                return SimplifyName(Name) == Weapon
+            end
+        end
+    end
+
+    for _, Child in Character:GetChildren() do
+        if SimplifyName(Child.Name):find(Weapon, 1, true) then
+            return true
+        end
+    end
+    local ViewModels = workspace:FindFirstChild(RivalsAim.ViewModels)
+    for _, Child in ViewModels and ViewModels:GetChildren() or {} do
+        if Child.Name:find(Player.Name, 1, true) and SimplifyName(Child.Name):find(Weapon, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function GetPlayerFromPart(Part)
+    local Model = Part:FindFirstAncestorOfClass("Model")
+    while Model do
+        local Player = Players:GetPlayerFromCharacter(Model)
+        if Player then
+            return Player, Model
+        end
+        Model = Model:FindFirstAncestorOfClass("Model")
+    end
+    return nil
+end
+
+-- What the crosshair is on. Hats and hair do not count, the ray goes on behind them.
+local function GetCrosshairTarget(Camera)
+    local Params = CreateSightParams()
+    local Ignored = Params.FilterDescendantsInstances
+
+    for _ = 1, TriggerSearch.MaxSkippedParts do
+        local Hit = workspace:Raycast(Camera.CFrame.Position, Camera.CFrame.LookVector * TriggerSearch.Range, Params)
+        if not Hit then
+            return nil
+        end
+
+        local Player, Character = GetPlayerFromPart(Hit.Instance)
+        if not Player then
+            return nil
+        elseif not Hit.Instance:FindFirstAncestorOfClass("Accessory") then
+            return Player, Character, Hit.Instance
+        end
+
+        table.insert(Ignored, Hit.Instance)
+        Params.FilterDescendantsInstances = Ignored
+    end
+    return nil
+end
+
+-- Returns the reason to hold fire, or nil and the hit area when the shot is good.
+local function CheckTriggerTarget(Camera)
+    local Player, Character, Part = GetCrosshairTarget(Camera)
+    if not Player or not GetLivingCharacter(Player) then
+        return "Ready"
+    end
+
+    local Members, DuelReadable = GetDuelMembers()
+    local Relation = GetRelation(Player, Members, DuelReadable)
+    if not Relation or (Toggles.TriggerTeamCheck.Value and Relation ~= "Enemy") then
+        return Relation == "Teammate" and "Teammate, not shooting" or "Ready"
+    end
+
+    local IsHead = SimplifyName(Part.Name):find("head", 1, true) ~= nil
+    if not Toggles[IsHead and "TriggerHead" or "TriggerBody"].Value then
+        return "Ready"
+    end
+
+    if Toggles.TriggerAntiKatana.Value and IsHolding(Player, Character, TriggerSearch.Katana) then
+        return "Katana, not shooting"
+    end
+    if Toggles.TriggerAntiShield.Value and IsHolding(Player, Character, TriggerSearch.RiotShield) then
+        local Root = Character.HumanoidRootPart
+        if Root.CFrame.LookVector:Dot(Camera.CFrame.Position - Root.Position) > 0 then
+            return "Riot Shield, not shooting"
+        end
+    end
+
+    return nil, IsHead and "Head" or "Body"
+end
+
+local function UpdateTriggerbot(Camera)
+    if not Toggles.TriggerEnabled.Value or Library.Toggled or IsPanelOpen or not GetLivingCharacter(LocalPlayer) then
+        LetGoOfTrigger()
+        return
+    end
+
+    local Loaded, Controller = pcall(GetController, RivalsAim.Fighter)
+    if not Loaded then
+        Library:Notify("Triggerbot is off: " .. tostring(Controller), 8)
+        Toggles.TriggerEnabled:SetValue(false)
+        return
+    end
+
+    local Fighter = Controller.LocalFighter
+    if type(Fighter) ~= "table" or not IsHoldingGun(Fighter) then
+        LetGoOfTrigger()
+        SetTriggerStatus("Waiting for a gun")
+        return
+    end
+
+    local HoldFire, Area = CheckTriggerTarget(Camera)
+    SetTriggerStatus(HoldFire or "Shooting: " .. Area)
+
+    if ReleaseTrigger then
+        if HoldFire or os.clock() >= NextTriggerChange then
+            LetGoOfTrigger()
+        end
+    elseif not HoldFire and os.clock() >= NextTriggerChange then
+        ReleaseTrigger = PressTrigger(Fighter.EquippedItem)
+        NextTriggerChange = os.clock() + TriggerSearch.HoldTime
+        if not ReleaseTrigger then
+            SetTriggerStatus("This shoot method does not work here")
+        end
+    end
+end
+
+Toggles.TriggerEnabled:OnChanged(function()
+    LetGoOfTrigger()
+    SetTriggerStatus("Ready")
+end)
+
 --// FOV circles \\--
 -- DeviceSafeInsets gives the overlay the same origin as Camera:WorldToViewportPoint.
 local FovGui = Instance.new("ScreenGui")
@@ -571,11 +887,13 @@ local AimBinding = Config.Title .. "Aim"
 RunService:BindToRenderStep(AimBinding, Enum.RenderPriority.Camera.Value + 1, function(DeltaTime)
     UpdateSilentAim()
     UpdateAimbot(workspace.CurrentCamera, DeltaTime)
+    UpdateTriggerbot(workspace.CurrentCamera)
     UpdateCircles()
 end)
 
 Library:OnUnload(function()
     RunService:UnbindFromRenderStep(AimBinding)
+    LetGoOfTrigger()
     StopSilentAim()
     FovGui:Destroy()
 end)
@@ -2061,6 +2379,7 @@ end
 
 local function ClosePanel()
     Panel.Gui.Enabled = false
+    IsPanelOpen = false
     if not Library.Toggled then
         task.spawn(Library.Toggle, Library)
     end
@@ -2169,6 +2488,7 @@ local function OpenPanel()
     end
 
     Panel.Gui.Enabled = true
+    IsPanelOpen = true
     if Library.Toggled then
         task.spawn(Library.Toggle, Library)
     end
@@ -2278,6 +2598,24 @@ local function DescribeFighters()
     end
 
     table.insert(Lines, ("Hands: %s, mesh problem: %s"):format(tostring(HandsStatusText), tostring(HandMeshProblem)))
+
+    table.insert(Lines, ("Triggerbot: %s, shoot method %s"):format(TriggerStatusText, tostring(UsedShootMethod)))
+    for Name, Object in { Fighter = Fighter, Item = type(Fighter) == "table" and Fighter.EquippedItem or nil } do
+        local Names = {}
+        for Method in CollectMethods(Object) do
+            table.insert(Names, Method)
+        end
+        table.sort(Names)
+        table.insert(Lines, ("%s functions: %s"):format(Name, table.concat(Names, ", ", 1, math.min(#Names, 120))))
+    end
+    for _, Player in Players:GetPlayers() do
+        local Other = Player ~= LocalPlayer and FindFighter(Player)
+        local Item = Other and Other.EquippedItem
+        if type(Item) == "table" then
+            table.insert(Lines, ("Enemy fighter found, held item name: %s"):format(tostring(Item.Name)))
+            break
+        end
+    end
 
     local Members, DuelReadable = GetDuelMembers()
     local Counts = {}
