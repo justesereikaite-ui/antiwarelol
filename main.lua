@@ -154,25 +154,39 @@ do
 
         -------------------------------------------------------------------
         -- 1. __namecall hook (b7 section 1 + anti-crash)
+        --    A re-entrance guard prevents recursion: :IsA(), :GetFullName()
+        --    and :FindFirstChild() inside the hook trigger __namecall again;
+        --    the guard sends those straight to the engine.
         -------------------------------------------------------------------
         local oldNamecall
+        local insideHook = false
         pcall(function() if not hookmetamethod then return end
             oldNamecall = hookmetamethod(game, "__namecall", newcclosure and newcclosure(function(self, ...)
+                -- Re-entrance guard: method calls inside our checks go to the engine.
+                if insideHook then
+                    if oldNamecall then return oldNamecall(self, ...) end
+                    return
+                end
+
                 local method = getnamecallmethod()
 
-                -- b7: block :Kick() on the local player
+                -- b7: block :Kick() on the local player (no method calls, safe)
                 if method == "Kick" and self == localPlayer then
                     return nil
                 end
 
-                -- Anti-crash: block destroying or removing protected instances
-                if (method == "Destroy" or method == "Remove" or method == "remove"
-                    or method == "ClearAllChildren") and IsProtected(self) then
+                -- Anti-crash: block game:Shutdown() (no method calls, safe)
+                if method == "Shutdown" and self == game then
                     return nil
                 end
 
-                -- Anti-crash: block game:Shutdown()
-                if method == "Shutdown" and self == game then
+                -- From here the checks call methods on instances, so enable the guard.
+                insideHook = true
+
+                -- Anti-crash: block destroying or removing protected instances
+                if (method == "Destroy" or method == "Remove" or method == "remove"
+                    or method == "ClearAllChildren") and IsProtected(self) then
+                    insideHook = false
                     return nil
                 end
 
@@ -181,9 +195,15 @@ do
                     or method == "TranslateBy" or method == "MoveTo" then
                     local args = { ... }
                     if #args > 0 and typeof(args[1]) == "CFrame" then
-                        if HasBadNumber(args[1]:GetComponents()) then return nil end
+                        if HasBadNumber(args[1]:GetComponents()) then
+                            insideHook = false
+                            return nil
+                        end
                     elseif #args > 0 and typeof(args[1]) == "Vector3" then
-                        if HasBadNumber(args[1].X, args[1].Y, args[1].Z) then return nil end
+                        if HasBadNumber(args[1].X, args[1].Y, args[1].Z) then
+                            insideHook = false
+                            return nil
+                        end
                     end
                 end
 
@@ -197,6 +217,7 @@ do
                     if fullName:find("AntiCheat")
                         or fullName:find("Validate")
                         or fullName:find("Integrity") then
+                        insideHook = false
                         return nil
                     end
                 end
@@ -211,11 +232,13 @@ do
                     if type(url) == "string" then
                         local lower = url:lower()
                         if lower:find("analytics") or lower:find("telemetry") then
+                            insideHook = false
                             return "{}"
                         end
                     end
                 end
 
+                insideHook = false
                 if oldNamecall then return oldNamecall(self, ...) end
             end) or function(self, ...)
                 local method = getnamecallmethod()
