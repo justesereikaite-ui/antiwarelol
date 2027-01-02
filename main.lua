@@ -96,7 +96,8 @@ end
 -- Faithful adaptation of b7_ac_bypass_1.lua. Runs before the menu loads.
 -- Every game-specific pattern is marked UNMEASURED. The bypass never cleans up:
 -- unloading the menu does not remove it, and the sweep loops are redundant so
--- killing one does not stop the others. No metatable re-hooking watchdog.
+-- killing one does not stop the others. Each section is wrapped in pcall so
+-- if one part fails on a given executor, the rest still runs.
 do
     local hookfunction      = hookfunction
     local hookmetamethod    = hookmetamethod
@@ -146,11 +147,16 @@ do
             return false
         end
 
+        -- Unlock the metatable if needed (Delta and some other executors require this).
+        if setreadonly and getrawmetatable then
+            pcall(setreadonly, getrawmetatable(game), false)
+        end
+
         -------------------------------------------------------------------
         -- 1. __namecall hook (b7 section 1 + anti-crash)
         -------------------------------------------------------------------
         local oldNamecall
-        if hookmetamethod then
+        pcall(function() if not hookmetamethod then return end
             oldNamecall = hookmetamethod(game, "__namecall", newcclosure and newcclosure(function(self, ...)
                 local method = getnamecallmethod()
 
@@ -210,14 +216,14 @@ do
                     end
                 end
 
-                return oldNamecall(self, ...)
+                if oldNamecall then return oldNamecall(self, ...) end
             end) or function(self, ...)
                 local method = getnamecallmethod()
                 if method == "Kick" and self == localPlayer then return nil end
                 if method == "Shutdown" and self == game then return nil end
-                return oldNamecall(self, ...)
+                if oldNamecall then return oldNamecall(self, ...) end
             end)
-        end
+        end)
 
         -------------------------------------------------------------------
         -- 2. Kill AC listener connections (b7 section 2)
@@ -236,18 +242,20 @@ do
             KillConnections(AcLogService.MessageOut)
             --[[UNMEASURED: if the game binds BindableEvents for AC comm, add them here.]]
         end
-        SweepConnections()
+        pcall(SweepConnections)
 
         -- Two independent Heartbeat sweeps: killing one does not stop the other.
-        for _ = 1, 2 do
-            AcRunService.Heartbeat:Connect(function()
-                if math.random() > 0.016 then return end
-                SweepConnections()
-            end)
-        end
+        pcall(function()
+            for _ = 1, 2 do
+                AcRunService.Heartbeat:Connect(function()
+                    if math.random() > 0.016 then return end
+                    pcall(SweepConnections)
+                end)
+            end
+        end)
 
-        -- A spawn loop as a third backup that also re-hooks AC modules.
-        task.spawn(function()
+        -- A spawn loop as a third backup.
+        pcall(task.spawn, function()
             while task.wait(3) do
                 pcall(SweepConnections)
             end
@@ -285,10 +293,10 @@ do
                 end
             end)
         end
-        HookAcModules()
+        pcall(HookAcModules)
 
         -- Re-scan periodically in case new AC modules load after teleport.
-        task.spawn(function()
+        pcall(task.spawn, function()
             while task.wait(10) do
                 pcall(HookAcModules)
             end
@@ -313,13 +321,15 @@ do
         -------------------------------------------------------------------
         -- 5. __index / __newindex guard (b7 section 5 + anti-crash)
         -------------------------------------------------------------------
-        if hookmetamethod then
-            local gameMeta = getrawmetatable(game)
-            if gameMeta then
-                local oldIndex = gameMeta.__index
-                local oldNewIndex = gameMeta.__newindex
+        pcall(function()
+            if not hookmetamethod then return end
+            local gameMeta = getrawmetatable and getrawmetatable(game)
+            if not gameMeta then return end
+            local oldIndex = gameMeta.__index
+            local oldNewIndex = gameMeta.__newindex
 
-                -- b7: guard __index
+            -- b7: guard __index
+            if oldIndex then
                 hookmetamethod(game, "__index", newcclosure and newcclosure(function(self, key)
                     if checkcaller and checkcaller() then
                         return oldIndex(self, key)
@@ -330,33 +340,33 @@ do
                     end
                     return oldIndex(self, key)
                 end) or oldIndex)
+            end
 
-                -- Anti-crash: guard __newindex (only if the executor has one to fall back to)
-                if oldNewIndex then
-                    hookmetamethod(game, "__newindex", newcclosure and newcclosure(function(self, key, value)
-                        if typeof(self) == "Instance" then
-                            if key == "Parent" and value == nil and IsProtected(self) then
+            -- Anti-crash: guard __newindex (only if the executor has one to fall back to)
+            if oldNewIndex then
+                hookmetamethod(game, "__newindex", newcclosure and newcclosure(function(self, key, value)
+                    if typeof(self) == "Instance" then
+                        if key == "Parent" and value == nil and IsProtected(self) then
+                            return
+                        end
+                        if typeof(value) == "CFrame" then
+                            if HasBadNumber(value:GetComponents()) then return end
+                        elseif typeof(value) == "Vector3" then
+                            if HasBadNumber(value.X, value.Y, value.Z) then return end
+                        end
+                        if type(value) == "number"
+                            and (value ~= value or value == math.huge or value == -math.huge) then
+                            if key == "Health" or key == "MaxHealth" or key == "WalkSpeed"
+                                or key == "JumpPower" or key == "JumpHeight"
+                                or key == "HipHeight" or key == "Transparency" then
                                 return
                             end
-                            if typeof(value) == "CFrame" then
-                                if HasBadNumber(value:GetComponents()) then return end
-                            elseif typeof(value) == "Vector3" then
-                                if HasBadNumber(value.X, value.Y, value.Z) then return end
-                            end
-                            if type(value) == "number"
-                                and (value ~= value or value == math.huge or value == -math.huge) then
-                                if key == "Health" or key == "MaxHealth" or key == "WalkSpeed"
-                                    or key == "JumpPower" or key == "JumpHeight"
-                                    or key == "HipHeight" or key == "Transparency" then
-                                    return
-                                end
-                            end
                         end
-                        return oldNewIndex(self, key, value)
-                    end) or oldNewIndex)
-                end
+                    end
+                    return oldNewIndex(self, key, value)
+                end) or oldNewIndex)
             end
-        end
+        end)
     end
 end
 
